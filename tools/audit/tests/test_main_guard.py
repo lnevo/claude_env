@@ -168,7 +168,7 @@ class AutoMerge(Case):
         self.queue = Path(tmp.name)
 
     def ticket(self, number: int, pid: int, since: float | None = None) -> None:
-        (self.queue / f"{number:06d}.ticket").write_text(json.dumps(
+        (self.queue / f"{number:06d}.json").write_text(json.dumps(
             {"pid": pid, "pr": 7, "session": "session-x", "since": since}), encoding="utf-8")
 
     def test_blocked_while_the_queue_holds_a_live_ticket(self) -> None:
@@ -192,7 +192,7 @@ class AutoMerge(Case):
         self.assertEqual(self.code("gh pr merge 5 --auto", CLAUDE_LAND_QUEUE=str(self.queue)), 0)
 
     def test_a_queue_that_cannot_be_read_blocks(self) -> None:
-        (self.queue / "000001.ticket").write_text("{not json", encoding="utf-8")
+        (self.queue / "000001.json").write_text("{not json", encoding="utf-8")
         done = run(MAIN_GUARD, "gh pr merge 5 --auto", self.repo, CLAUDE_LAND_QUEUE=str(self.queue))
         self.assertEqual(done.returncode, 2)
         self.assertIn("could not be read", done.stderr)

@@ -79,7 +79,7 @@ DEFAULTS: dict[str, object] = {
         "ssh_read_only": True,                # false blocks every ssh by a subagent
     },
     "land_queue": {
-        "dir": "/tmp/claude_env-land-queue",  # NNNNNN.ticket JSON files (live_tickets); CLAUDE_LAND_QUEUE names another
+        "dir": "/tmp/claude_env-land-queue",  # NNNNNN.json tickets (tools/agent/land_queue.py); CLAUDE_LAND_QUEUE names another
         "ceiling_s": 3 * 3600,                # a ticket older than this holds no place, though its PID lives
     },
 }
@@ -404,7 +404,7 @@ def alive(pid: int) -> bool:
 
 
 def live_tickets(config: Mapping) -> list[str]:
-    """The land queue's tickets that hold their place: NNNNNN.ticket JSON files whose "pid" is alive and whose
+    """The land queue's tickets that hold their place: NNNNNN.json files (tools/agent/land_queue.py writes them) whose "pid" is alive and whose
     "since" (epoch seconds, optional) is within ceiling_s. A missing folder holds none; a ticket that cannot be
     read raises."""
     queue = config["land_queue"]
@@ -412,7 +412,7 @@ def live_tickets(config: Mapping) -> list[str]:
     if not folder.is_dir():
         return []
     found = []
-    for path in sorted(folder.glob("*.ticket")):
+    for path in sorted(folder.glob("[0-9]*.json")):
         ticket = json.loads(path.read_text(encoding="utf-8"))
         since = ticket.get("since")
         if not alive(int(ticket["pid"])) or (since is not None and time.time() - float(since) > queue["ceiling_s"]):
