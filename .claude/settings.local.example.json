@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": [
+      "Read(**/.env)", "Read(**/.env.*)", "Read(**/credentials*.json)", "Read(~/.ssh/**)",
+      "Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(rm -rf $HOME*)", "Bash(sudo rm *)"
+    ]
+  }
+}
