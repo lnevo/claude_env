@@ -124,7 +124,7 @@ class SimpleCommands(unittest.TestCase):
     def test_spec_forms(self) -> None:
         """The forms HANDOFF section 3.17 names, each hiding a git push."""
         for line in ("echo $(git push)", "echo `echo \\`git push\\``", "echo x | xargs git push",
-                     "find . -exec git push \;", "sh -c 'git push'", "timeout 5 git push", "env A=1 git push",
+                     "find . -exec git push \\;", "sh -c 'git push'", "timeout 5 git push", "env A=1 git push",
                      "sudo git push", "echo a # ; git push", "cat <<EOF\n$(git push)\nEOF"):
             with self.subTest(line=line):
                 self.assertIn(("git", "push"), [c.words[:2] for c in shell_parse.simple_commands(line)])
