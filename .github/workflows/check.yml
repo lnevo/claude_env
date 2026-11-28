@@ -1,0 +1,57 @@
+# Every check a clean clone can run: tools/check.sh, the same script as on a laptop. Required status check: the
+# job named "check" (protect main with it; README). A docs-only pull request (tools/ci/changed_kind.py) runs the
+# docs group under the same job name, so it still reports a passing "check".
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * 1"  # a weekly full run of main
+permissions:
+  contents: read
+# A new push to a pull request cancels its older run: the group is the PR number. A push to main or a scheduled
+# run has no PR number, so each run gets a group of its own and is never cancelled.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('check-pr-{0}', github.event.pull_request.number) || format('check-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2        # a pull request's merge commit and its first parent (the base): the changed paths
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What changed
+        id: kind
+        run: |
+          set -euo pipefail
+          line="full: a push or scheduled run"
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            line="$(git diff -z --no-renames --name-only HEAD^1 HEAD | python3 tools/ci/changed_kind.py -z --why)"
+          fi
+          kind="${line%%:*}"
+          case "$kind" in docs|full) ;; *) echo "changed_kind.py printed no verdict: $line"; exit 1 ;; esac
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "changed paths take the $kind path (${line#*: })"
+      # ruff and mypy at the versions requirements.txt pins; a missing pin fails the step
+      - name: Install the pinned tools
+        if: steps.kind.outputs.kind == 'full'
+        run: |
+          set -euo pipefail
+          pins="$(grep -E '^(ruff|mypy)==' requirements.txt)" || { echo "requirements.txt pins no ruff or mypy"; exit 1; }
+          [ "$(printf '%s\n' "$pins" | wc -l)" -eq 2 ] || { echo "requirements.txt must pin ruff and mypy once each: $pins"; exit 1; }
+          printf '%s\n' "$pins" | xargs pip install
+      - name: Docs checks
+        if: steps.kind.outputs.kind == 'docs'
+        run: CHECK_ONLY=docs ./tools/check.sh
+        env:
+          CI: "true"
+      - name: Every check
+        if: steps.kind.outputs.kind == 'full'
+        run: ./tools/check.sh
+        env:
+          CI: "true"

@@ -7,7 +7,6 @@ Chat is a scratchpad. Decisions that count live here.
 | Projects | [`projects/`](projects/) |
 | Decisions (ADRs) | [`decisions/README.md`](decisions/README.md) |
 | Agent and git conventions | [`AGENTS_GIT.md`](AGENTS_GIT.md) |
-| All documents | [`../docs/INDEX.md`](../docs/INDEX.md) |
 | <PLACEHOLDER: the project's own areas> | <path> |
 
 **Active projects:** none yet.

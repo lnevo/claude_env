@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Stop a commit that would add a private, ignored or symlinked file (tools/audit/check_tracked_policy.py).
+# Turn on in a clone: make pre-commit (make wt does it for a new worktree).
+cd "$(git rev-parse --show-toplevel)" || exit 1
+exec python3 tools/audit/check_tracked_policy.py
