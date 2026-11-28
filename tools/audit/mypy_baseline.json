@@ -1,0 +1,12 @@
+{
+ ".claude/hooks/main_guard.py": 5,
+ "tools/agent/status.py": 1,
+ "tools/audit/tests/test_orient.py": 4,
+ "tools/audit/tests/test_progress_prune.py": 4,
+ "tools/audit/tests/test_ready.py": 6,
+ "tools/audit/tests/test_status.py": 3,
+ "tools/audit/tests/test_subagent_guard.py": 3,
+ "tools/audit/tests/test_triage.py": 5,
+ "tools/audit/tests/test_worktree_sweep_hook.py": 3,
+ "tools/audit/tests/test_worktrees.py": 4
+}
