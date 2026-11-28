@@ -74,6 +74,11 @@ group static docs
 run agent-docs python3 tools/audit/check_agent_docs.py
 run tracked-policy python3 tools/audit/check_tracked_policy.py
 run status python3 tools/agent/status.py --check
+run "mypy ratchet" python3 tools/audit/check_mypy.py
+run "habits ratchet" python3 tools/audit/check_habits.py
+run "py sizes" python3 tools/audit/check_py_sizes.py
+run ruff python3 tools/audit/check_ruff.py
+run process-budget python3 tools/audit/check_process_budget.py
 run_local hooks-path hooks_path_set
 
 group unit

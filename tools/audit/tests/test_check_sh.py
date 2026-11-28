@@ -19,7 +19,9 @@ sys.exit(1 if name in os.environ.get("STUB_FAIL", "").split() else 0)
 VERDICT_STUB = """import os
 print(os.environ.get("STUB_VERDICT", "full: stub"))
 """
-STUBS = ("tools/audit/check_agent_docs.py", "tools/audit/check_tracked_policy.py", "tools/agent/status.py")
+STUBS = ("tools/audit/check_agent_docs.py", "tools/audit/check_tracked_policy.py", "tools/agent/status.py",
+         "tools/audit/check_mypy.py", "tools/audit/check_habits.py", "tools/audit/check_py_sizes.py",
+         "tools/audit/check_ruff.py", "tools/audit/check_process_budget.py")
 
 
 class CheckShTest(unittest.TestCase):
