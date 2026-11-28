@@ -6,7 +6,7 @@ Two things keep a worktree, and no sweep removes it while either holds:
   or /proc/<pid>/cwd where there is no lsof. The sweep's own process does not count. When no scan can be made,
   every worktree counts as busy, so a sweep that cannot look removes nothing.
 - **A live land ticket** (tools/agent/land_queue.py) names the worktree as its checkout and its job's pid runs.
-  Tickets are JSON files in the queue folder with "checkout" and "pid" keys; one that cannot be read is skipped,
+  Tickets are NNNNNN.json files in the queue folder with "checkout" and "pid" keys; one that cannot be read is skipped,
   and the process scan still sees its job.
 
 **Session locks.** Claude Code locks each agent worktree with text naming its session's "pid N" (and often its
@@ -31,12 +31,12 @@ PS_TIME = "%a %b %d %H:%M:%S %Y"
 
 
 def queue_dir() -> Path | None:
-    """The land queue's folder: land_queue.QUEUE_DIR when that module is there, else $LAND_QUEUE_DIR, else None."""
+    """The land queue's folder: land_queue.QUEUE_DIR when that module is there, else $CLAUDE_LAND_QUEUE, else None."""
     try:
         from land_queue import QUEUE_DIR  # type: ignore[import-not-found]
         return Path(QUEUE_DIR)
     except Exception:  # noqa: BLE001 - no queue module, or one that fails to load: fall back to the variable
-        value = os.environ.get("LAND_QUEUE_DIR")
+        value = os.environ.get("CLAUDE_LAND_QUEUE")
         return Path(value) if value else None
 
 
@@ -121,7 +121,7 @@ def ticket_checkouts(folder: Path | None) -> list[tuple[str, str]]:
     if folder is None or not folder.is_dir():
         return []
     found = []
-    for path in sorted(folder.glob("*.json")):
+    for path in sorted(folder.glob("[0-9]*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             checkout, pid = str(data.get("checkout") or ""), int(data.get("pid") or 0)

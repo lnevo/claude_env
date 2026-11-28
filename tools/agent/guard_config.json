@@ -1,0 +1,22 @@
+{
+  "ask_patterns": [],
+  "forbidden_fingerprints": null,
+  "live_lock": {
+    "flag_file": "~/.claude_env_live",
+    "hosts": [],
+    "host_env": [],
+    "programs": [],
+    "patterns": [],
+    "make_targets": []
+  },
+  "subagent": {
+    "blocked_programs": [],
+    "blocked_prefixes": [],
+    "blocked_make": [],
+    "ssh_read_only": true
+  },
+  "land_queue": {
+    "dir": "/tmp/claude_env-land-queue",
+    "ceiling_s": 10800
+  }
+}
