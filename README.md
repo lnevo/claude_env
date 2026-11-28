@@ -1,0 +1,54 @@
+# claude_env
+
+A starting repo for projects that agents work on. It brings the working rules, guard hooks, worktree workflow, close-out, multi-agent coordination and code-quality checks, with no project domain in them. A new project copies it and fills in the placeholders.
+
+## What is in it
+
+| Part | Where |
+|------|-------|
+| The rules every session loads (capped at 70 lines and 1,000 words) | [`AGENTS.md`](AGENTS.md) |
+| The definition of done | [`.claude/commands/done.md`](.claude/commands/done.md) |
+| Guard hooks: main checkout, pushes to `main`, force-push, `--admin`, subagent writes, worktree sweep | [`.claude/hooks/`](.claude/hooks/) |
+| Subagents: `finding-verifier`, `repo-auditor`, `code-tracer`, `voice-reviewer`, `tool-fixer` | [`.claude/agents/`](.claude/agents/) |
+| Skills: `coordinate`, `dashboard`, `whats-left` | [`.claude/skills/`](.claude/skills/) |
+| Ship, land, sync and triage scripts | [`tools/agent/`](tools/agent/) |
+| Every check, run the same way locally and in CI | `tools/check.sh` |
+| Wiki: status entries, ADRs, project pages, not-pending | [`wiki/home.md`](wiki/home.md) |
+| Cursor mirror (optional) | [`.cursor/`](.cursor/) |
+
+`make` lists the shortcuts.
+
+## How a change ships
+
+1. `make wt TOPIC=<topic>` makes a worktree in `.claude/worktrees/<topic>/` on `agent/<agent>/<topic>`. The main checkout stays on `main`.
+2. `make ready FILES="<files>" MSG="<message>" BODY_FILE=<file>` commits the named files, merges `origin/main` only when main changed a file the branch touches, runs the ratchets and `make static`, pushes and opens the PR. It never merges. It reads the commit and PR attribution lines from `.claude/ready-attribution.json` in the main checkout (gitignored): `{"commit": [lines], "pr": [lines]}`.
+3. `/code-review medium`, then `make triage PR=N FINDINGS=<file>`: one read-only `finding-verifier` per finding. Only CONFIRMED findings are fixed.
+4. `make land PR=N` takes a numbered ticket in the land queue and returns. A background job waits for the required `check` on the PR's head, merges one PR at a time with `--match-head-commit`, and watches main's push run. A ticket follows a new head of its PR and keeps its place. `make land-status` shows the queue; `make land-wait PR=N` waits for the result.
+5. A conflict with main is resolved in the lane's own worktree with `make sync-main`, so the merge drivers run.
+
+## Adopt it
+
+1. Copy the template in, or start a new repo from it. Run `git config core.hooksPath .githooks` (`make wt` also sets it).
+2. Copy `.claude/settings.local.example.json` to `.claude/settings.local.json`. It uses bypass mode and a short deny list; the hooks are the guardrails, and they run in every permission mode. A session launched with another mode overrides `defaultMode`, so if prompts come back, check the mode first.
+3. Fill in the `<PLACEHOLDER>` lines in `AGENTS.md`, `.claude/commands/done.md`, `wiki/home.md` and `wiki/AGENTS_GIT.md`: verification, deploy, critical review paths, do-nots, the session cap, the writing rules.
+4. Fill in `tools/agent/guard_config.json`: ask and block patterns, an optional forbidden-word fingerprint module, an optional live-lock flag and hosts. Then `WATCHED` and `CHECKS` in `.claude/hooks/check_after_edit.py`, and the worktree mirrors.
+5. Set the strict folders in `mypy.ini`, then run each ratchet with `--update` once to write its first baseline.
+6. Set the process budget's first caps from your own counts (`tools/audit/process_budget.json`, checked by `tools/audit/check_process_budget.py`). The caps on total skill words and process-code lines fall 10% each quarter. Skills, hooks, agents, check steps and ADRs are one in, one out.
+7. Write the first status entries under `wiki/status/` and ADR-001 (what the project is).
+8. Protect `main` on GitHub: require pull requests, require the `check` job, require branches to be up to date, disallow bypassing (the rule binds admins), and block force-pushes and deletion.
+9. Run `./tools/check.sh` and open a test PR to confirm that CI, the docs-only path, `make land` and the worktree sweep all work.
+
+## Later options
+
+These pay off in a larger repo. They are not in the template.
+
+- **Report cards:** scored categories (project, code, data, agent experience) with a master page that shows every card and every wave dashboard, rescored at the end of each wave to catch slippage. The `dashboard` skill names where they would plug in.
+- **Check stamps:** traced stamps that skip check jobs whose inputs did not change.
+- **A step manifest** that drives `tools/check.sh` from one file instead of a script.
+- **A pipeline map** of every reader and writer of each file, with its own merge driver.
+- **A data-readers rule:** one library reads each data file.
+- **A remote runner:** `make remote CMD="./tools/check.sh"` runs the full check on a second machine against the pushed branch and saves the whole log locally; `make ready REMOTE=1` uses it as the gate.
+
+## Home
+
+A private GitHub repo until a real project has used it.
