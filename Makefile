@@ -27,10 +27,11 @@ static:  ## Quick local checks before a push (about 20 s): check.sh's static gro
 docs-index:  ## Rebuild docs/INDEX.md
 	@python3 tools/build_docs_index.py
 
-ready:  ## Ship a lane from its worktree: make ready FILES="a b" MSG="..." | MSG_FILE=path [TITLE=...] [BODY=... | BODY_FILE=path]; commit, checks, push, PR; never merges
+ready:  ## Ship a lane from its worktree: make ready FILES="a b" MSG="..." | MSG_FILE=path [TITLE=...] [BODY=... | BODY_FILE=path] [BRANCH=agent/<a>/<topic>] [REMOTE=1]; commit, checks, push, PR; never merges
 	@python3 tools/agent/ready.py --files '$(subst ','"'"',$(value FILES))' --msg '$(subst ','"'"',$(value MSG))' \
 	  --msg-file '$(subst ','"'"',$(value MSG_FILE))' --title '$(subst ','"'"',$(value TITLE))' \
-	  --body '$(subst ','"'"',$(value BODY))' --body-file '$(subst ','"'"',$(value BODY_FILE))'
+	  --body '$(subst ','"'"',$(value BODY))' --body-file '$(subst ','"'"',$(value BODY_FILE))' \
+	  --branch '$(subst ','"'"',$(value BRANCH))' $(if $(filter 1 yes true,$(REMOTE)),--remote)
 
 land:  ## Queue one PR to merge and return: make land PR=N [WATCH=1] [SQUASH=1]; then make land-wait PR=N
 	@test -n "$(PR)" || { echo 'make land: set PR=N' >&2; exit 2; }

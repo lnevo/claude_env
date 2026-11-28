@@ -9,6 +9,7 @@ private/
 # Claude Code local state
 .claude/worktrees/
 .claude/settings.local.json
+.claude/ready-attribution.json
 .claude/logs/
 .claude/progress/
 
