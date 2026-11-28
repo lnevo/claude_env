@@ -122,7 +122,7 @@ class SimpleCommands(unittest.TestCase):
         self.assertRaises(shell_parse.TooDeep, shell_parse.simple_commands, line)
 
     def test_spec_forms(self) -> None:
-        """The forms HANDOFF section 3.17 names, each hiding a git push."""
+        """The acceptance forms, each hiding a git push."""
         for line in ("echo $(git push)", "echo `echo \\`git push\\``", "echo x | xargs git push",
                      "find . -exec git push \\;", "sh -c 'git push'", "timeout 5 git push", "env A=1 git push",
                      "sudo git push", "echo a # ; git push", "cat <<EOF\n$(git push)\nEOF"):

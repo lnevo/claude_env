@@ -9,7 +9,7 @@ hooks:
     - matcher: Bash
       hooks:
         - type: command
-          command: "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent_guard.py"
+          command: python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent_guard.py"
 ---
 
 Read-only: change no file, and leave no scratch output in the repo. Shell commands may only read.

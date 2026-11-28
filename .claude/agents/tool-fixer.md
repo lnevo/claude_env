@@ -10,7 +10,7 @@ hooks:
     - matcher: Bash
       hooks:
         - type: command
-          command: "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent_guard.py"
+          command: python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/subagent_guard.py"
 ---
 
 Edits only the paths your brief names, with their tests, in your own worktree. Read the brief, then only what the job needs.
