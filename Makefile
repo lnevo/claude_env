@@ -1,6 +1,6 @@
 # Shortcuts. Each target calls a script; `make` with no target lists them.
 .DEFAULT_GOAL := help
-.PHONY: help wt wt-sweep orient status check static docs-index ready land land-status land-wait sync-main triage
+.PHONY: help wt wt-sweep orient status check static docs-index ready land land-status land-wait sync-main triage friction
 
 help:  ## List the commands
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
@@ -50,3 +50,6 @@ sync-main:  ## Merge origin/main into this worktree's branch: make sync-main [CO
 triage:  ## Verify /code-review findings: make triage PR=N FINDINGS=<json> [OUT=dir]
 	@test -n '$(subst ','"'"',$(value PR))' -a -n '$(subst ','"'"',$(value FINDINGS))' || { echo 'make triage: set PR=N FINDINGS=<file>' >&2; exit 2; }
 	@python3 tools/agent/triage.py '$(subst ','"'"',$(value PR))' --findings '$(subst ','"'"',$(value FINDINGS))' $(if $(value OUT),--out '$(subst ','"'"',$(value OUT))')
+
+friction:  ## Per day: hook blocks by rule, land jobs refused, main red or unwatched, turn-limit stops: make friction [SINCE=YYYY-MM-DD] [JSON=1]
+	@python3 tools/agent/friction.py $(if $(value SINCE),--since '$(subst ','"'"',$(value SINCE))') $(if $(filter 1 yes true,$(JSON)),--json)
