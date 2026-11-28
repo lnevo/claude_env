@@ -31,8 +31,7 @@ call, 4 (MAIN_RED_EXIT) when it merged and main's run ended red, 5 (UNWATCHED_EX
 could not be watched to the end. Every gh call goes through Lander.gh, which the tests replace.
 
 Config: $LAND_CHECK names the required check (default "check"), $LAND_WORKFLOW the workflow file (default
-"check.yml"); the queue and log folders are land_queue.py's.
-"""
+"check.yml"); the queue and log folders are land_queue.py's."""
 from __future__ import annotations
 
 import argparse
@@ -119,8 +118,7 @@ class PullRequest:
     def parse(cls, obj: dict[str, object], number: int) -> PullRequest:
         return cls(number=number, state=str(obj.get("state", "")), head=str(obj.get("headRefOid", "")),
                    branch=str(obj.get("headRefName", "")), base=str(obj.get("baseRefName", "")),
-                   mergeable=str(obj.get("mergeable", "")), draft=obj.get("isDraft") is True,
-                   merge_state=str(obj.get("mergeStateStatus", "")))
+                   mergeable=str(obj.get("mergeable", "")), draft=obj.get("isDraft") is True, merge_state=str(obj.get("mergeStateStatus", "")))
 
 
 class HeadMoved(LandError):
@@ -193,13 +191,9 @@ class Lander:
             raise Refused(f"PR #{pr.number} is {pr.state or 'in no known state'}, not open")
         if pr.base != "main":
             raise Refused(f"PR #{pr.number} targets {pr.base!r}, not main")
-        if pr.mergeable == "CONFLICTING":
-            raise Refused(f"PR #{pr.number} conflicts with main: run make sync-main in {pr.branch}'s worktree and "
-                          "push (never update-branch or the web editor: merge drivers run only in a local merge)")
-        if pr.merge_state == "BEHIND":
-            raise Refused(f"PR #{pr.number} is behind main, and main's protection requires up-to-date branches: run "
-                          f"make sync-main in {pr.branch}'s worktree, then make ready, and queue it again (never --admin). "
-                          "README step 8 recommends leaving that rule off, so a queue's second PR does not fall behind")
+        if pr.mergeable == "CONFLICTING" or pr.merge_state == "BEHIND":  # BEHIND: main requires up-to-date branches
+            raise Refused(f"PR #{pr.number} {'conflicts with' if pr.mergeable == 'CONFLICTING' else 'is behind'} main: run make sync-main in {pr.branch}'s "
+                          "worktree and push with make ready (never --admin, update-branch or the web editor: merge drivers run only in a local merge)")
         if not SHA.fullmatch(pr.head):
             raise Refused(f"PR #{pr.number} has no full head SHA ({pr.head!r})")
 
