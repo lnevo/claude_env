@@ -411,7 +411,7 @@ class SubagentGuardThroughTheParser(unittest.TestCase):
 
 
 class SpecForms(unittest.TestCase):
-    """HANDOFF 3.6 and 3.17: the acceptance forms, the message, config switches and a guard that fails."""
+    """The acceptance forms, the message, config switches and a guard that fails."""
 
     def test_acceptance_forms(self) -> None:
         for command in ("git push", "timeout 9 git push", "timeout 5 git push", "gh pr create --fill",

@@ -386,7 +386,7 @@ class Lander:
                 self.gh(["pr", "ready", str(pr.number)])
                 self.say(f"PR #{pr.number} marked ready: `{CHECK}` passed on {pr.head[:12]}")
         except (LandError, OSError) as e:
-            self.say(f"STOP: {e}. Nothing was merged.")
+            self.say(f"STOP: {str(e).rstrip('.')}. Nothing was merged.")
             return 1
         try:
             sha = self.merge(pr, squash)
