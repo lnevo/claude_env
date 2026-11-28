@@ -35,7 +35,7 @@ A starting repo for projects that agents work on. It brings the working rules, g
 5. Set the strict folders in `mypy.ini`, then run each ratchet with `--update` once to write its first baseline.
 6. Set the process budget's first caps from your own counts (`tools/audit/process_budget.json`, checked by `tools/audit/check_process_budget.py`). The caps on total skill words and process-code lines fall 10% each quarter. Skills, hooks, agents, check steps and ADRs are one in, one out.
 7. Write the first status entries under `wiki/status/` and ADR-001 (what the project is).
-8. Protect `main` on GitHub: require pull requests, require the `check` job, require branches to be up to date, disallow bypassing (the rule binds admins), and block force-pushes and deletion.
+8. Protect `main` on GitHub: require pull requests, require the `check` job, disallow bypassing (the rule binds admins), and block force-pushes and deletion. Leave "require branches to be up to date" off: with it on, every merge sends each queued PR back to merge main in and rerun CI, and `make land` refuses a PR that fell behind. Instead `make land` checks `check` on the PR head and watches main's own run after each merge, and a lane runs `make sync-main` only when GitHub shows a conflict.
 9. Run `./tools/check.sh` and open a test PR to confirm that CI, the docs-only path, `make land` and the worktree sweep all work.
 
 ## Later options

@@ -120,6 +120,13 @@ class LandCase(unittest.TestCase):
         self.assertEqual(self.lander().land(7), 1)
         self.assertEqual(self.gh.merges(), [])
 
+    def test_behind_main_refuses_before_any_merge_call(self) -> None:
+        self.gh.pr["mergeStateStatus"] = "BEHIND"
+        self.assertEqual(self.lander().land(7), 1)
+        self.assertEqual(self.gh.merges(), [])
+        self.gh.pr["mergeStateStatus"] = "CLEAN"
+        self.assertEqual(self.lander().land(7), 0)
+
     def test_main_red_after_the_merge_exits_4(self) -> None:
         self.gh.push_conclusion = "failure"
         self.assertEqual(self.lander().land(7), L.MAIN_RED_EXIT)

@@ -113,12 +113,14 @@ class PullRequest:
     base: str
     mergeable: str
     draft: bool = False
+    merge_state: str = ""
 
     @classmethod
     def parse(cls, obj: dict[str, object], number: int) -> PullRequest:
         return cls(number=number, state=str(obj.get("state", "")), head=str(obj.get("headRefOid", "")),
                    branch=str(obj.get("headRefName", "")), base=str(obj.get("baseRefName", "")),
-                   mergeable=str(obj.get("mergeable", "")), draft=obj.get("isDraft") is True)
+                   mergeable=str(obj.get("mergeable", "")), draft=obj.get("isDraft") is True,
+                   merge_state=str(obj.get("mergeStateStatus", "")))
 
 
 class HeadMoved(LandError):
@@ -183,7 +185,7 @@ class Lander:
 
     def read_pr(self, number: int) -> PullRequest:
         obj = self.gh_json(["pr", "view", str(number), "--json",
-                            "state,headRefOid,headRefName,mergeable,baseRefName,isDraft"], f"PR #{number}")
+                            "state,headRefOid,headRefName,mergeable,baseRefName,isDraft,mergeStateStatus"], f"PR #{number}")
         return PullRequest.parse(as_dict(obj, f"PR #{number}"), number)
 
     def check_pr(self, pr: PullRequest) -> None:
@@ -194,6 +196,10 @@ class Lander:
         if pr.mergeable == "CONFLICTING":
             raise Refused(f"PR #{pr.number} conflicts with main: run make sync-main in {pr.branch}'s worktree and "
                           "push (never update-branch or the web editor: merge drivers run only in a local merge)")
+        if pr.merge_state == "BEHIND":
+            raise Refused(f"PR #{pr.number} is behind main, and main's protection requires up-to-date branches: run "
+                          f"make sync-main in {pr.branch}'s worktree, then make ready, and queue it again (never --admin). "
+                          "README step 8 recommends leaving that rule off, so a queue's second PR does not fall behind")
         if not SHA.fullmatch(pr.head):
             raise Refused(f"PR #{pr.number} has no full head SHA ({pr.head!r})")
 
