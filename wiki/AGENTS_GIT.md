@@ -5,7 +5,7 @@
 - GitHub: <PLACEHOLDER: owner/repo>. Single remote `origin`.
 - `main` is protected: PRs and a passing `check` job are required, branches must be up to date, and the rule binds admins too.
 - Secrets never commit: `.env*`, credentials, private keys.
-- A fresh clone needs `git config core.hooksPath .githooks` (`make wt` also sets it).
+- A fresh clone needs `git config core.hooksPath .githooks` (`make pre-commit`; `make wt` also sets it). The pre-commit hook runs `tools/audit/check_tracked_policy.py`.
 
 ## Branch naming
 
@@ -36,7 +36,7 @@
 | Rules for every tool | `AGENTS.md` | Commands, close-out, owner, subagents, do-nots; capped at 70 lines and 1,000 words |
 | Close-out steps | `.claude/commands/done.md` | The definition of done |
 | Scoped rules | `<folder>/AGENTS.md` | Only what applies under that folder |
-| Procedures | `.claude/skills/` | One skill per procedure |
-| Subagents | `.claude/agents/` | Each agent's standing rules |
+| Procedures | `.claude/skills/<name>/SKILL.md` | One skill per procedure |
+| Subagents | `.claude/agents/<name>.md` | Each agent's standing rules |
 | Facts and decisions | `wiki/`, ADRs | Never in chat or tool memory |
 | Tool memory | Per-machine, outside git | Preferences only. Anything every agent needs goes in `AGENTS.md` or an ADR |

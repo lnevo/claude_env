@@ -1,6 +1,6 @@
 # Shortcuts. Each target calls a script; `make` with no target lists them.
 .DEFAULT_GOAL := help
-.PHONY: help wt wt-sweep orient status check static docs-index ready land land-status land-wait sync-main triage
+.PHONY: help wt wt-sweep orient status check static pre-commit docs-index ready land land-status land-wait sync-main triage
 
 help:  ## List the commands
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
@@ -23,6 +23,9 @@ check:  ## Run every repo check
 
 static:  ## Quick local checks before a push (about 20 s): check.sh's static group
 	@CHECK_ONLY=static ./tools/check.sh
+
+pre-commit:  ## Turn on the pre-commit hook in this clone (core.hooksPath=.githooks; make wt does it too)
+	@git config core.hooksPath .githooks && echo 'core.hooksPath=.githooks: the pre-commit hook runs check_tracked_policy.py'
 
 docs-index:  ## Rebuild docs/INDEX.md
 	@python3 tools/build_docs_index.py
