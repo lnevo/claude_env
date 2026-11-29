@@ -18,6 +18,19 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 2
 
+# In GitHub Actions the outer check.sh folds each job's log in a ::group::, and at the end writes the run page's job
+# table and one ::error annotation per failed job (tools/ci/job_summary.py). It exports CHECK_SH_CI, so a check.sh
+# that a test runs inside it stays quiet. The runner trims leading spaces before it looks for "::", so indenting a log
+# protects nothing: each log is printed between ::stop-commands::<token> and ::<token>::, and no line of it is a
+# command. CI_STOP is that token, fresh each run and never in a job's environment; GitHub masks it as *** in the log.
+CI_REPORT=0 CI_STOP= JOBS= ci_n=0     # ci_n: the results.tsv line, and <n>.log, of the latest job
+if [[ "${GITHUB_ACTIONS:-}" == true && -z "${CHECK_SH_CI:-}" ]]; then
+  CI_REPORT=1
+  export CHECK_SH_CI=1
+  CI_STOP="$(python3 -c 'import secrets; print(secrets.token_hex(16))')" && JOBS="$(mktemp -d)" || exit 2
+  trap 'rm -rf "$JOBS"' EXIT
+fi
+
 GROUPS_KNOWN=" static docs unit "
 ONLY="${CHECK_ONLY:-}"
 if [[ -n "$ONLY" && "$GROUPS_KNOWN" != *" $ONLY "* ]]; then
@@ -49,8 +62,23 @@ run() {
   shift
   wanted || return 0
   ran=$((ran + 1))
+  if (( ! CI_REPORT )); then
+    echo "--- $name"
+    "$@" || failed+=("$name")
+    return 0
+  fi
+  ci_n=$((ci_n + 1))
+  local log="$JOBS/$ci_n.log" start=$SECONDS status=passed took
+  "$@" >"$log" 2>&1 || { status=failed; failed+=("$name"); }
+  took=$((SECONDS - start))
+  printf '%s\t%s\t%s\n' "$name" "$status" "$took" >>"$JOBS/results.tsv"
+  echo "::group::${name//%/%25} (${took}s, $status)"
   echo "--- $name"
-  "$@" || failed+=("$name")
+  echo "::stop-commands::$CI_STOP"
+  cat "$log"
+  [[ -z "$(tail -c 1 "$log")" ]] || echo    # the resume line must be a line of its own
+  echo "::$CI_STOP::"
+  echo "::endgroup::"
 }
 # A check that needs this machine's setup, not the code: skipped under CI.
 run_local() {
@@ -58,6 +86,7 @@ run_local() {
   wanted || return 0
   if [[ -n "${CI:-}" ]]; then
     echo "--- $name: skipped (CI is set; local-only check)"
+    (( ! CI_REPORT )) || { ci_n=$((ci_n + 1)); printf '%s\tskipped\t\n' "$name" >>"$JOBS/results.tsv"; }
     return 0
   fi
   run "$@"
@@ -87,6 +116,11 @@ run ruff python3 tools/audit/check_ruff.py
 group unit
 run unit-tests python3 -m unittest discover -s tools/audit/tests -q
 
+# the run page's job table and annotations; a helper that fails costs only those, never the run's verdict
+if (( CI_REPORT && ran > 0 )); then
+  python3 tools/ci/job_summary.py "$JOBS" --wall "$SECONDS" ||
+    echo "tools/ci/job_summary.py exited $?: no job table or annotations on the run page" >&2
+fi
 if (( ran == 0 )); then
   echo "FAILED: no check ran (CHECK_ONLY=$ONLY)"
   exit 1
