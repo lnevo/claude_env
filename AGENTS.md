@@ -37,7 +37,7 @@ Hooks in `.claude/hooks/` block commits and edits in the main checkout, pushes t
 ## Subagents
 
 - Pick the named agent whose description fits; `general-purpose` only when none does, and say which you used. Suggest broad work in one line and wait, unless the owner started a hand-off.
-- Count sessions before launching against the cap of <PLACEHOLDER: 8>. The cap is a ceiling, not a target. Run heavy jobs one or two at a time.
+- Count sessions before launching (`ListAgents`, subagents included) against a guide of about <PLACEHOLDER: 8>. It is a guide, not a hard cap: go above it when the machine has room (`uptime` load under its core count) and the work is light (reviews, verifiers, read-only agents), and drop back when the load passes the core count or a heavy job runs. Run heavy jobs one or two at a time.
 - Beside other sessions, merge through the queue in the `coordinate` skill. Send each `/code-review` finding through `finding-verifier` before fixing it.
 - Agents that edit run with `isolation: "worktree"`. Pass `model: "opus"` for logic, data-model, refactor and tool code.
 
