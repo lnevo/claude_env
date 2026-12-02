@@ -214,6 +214,24 @@ class ReadyCase(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 20)
         self.assertRaises(Exception, sh, "git", "rev-parse", "agent/claude/topic", cwd=self.origin)
 
+    def test_extra_stage_does_not_wait_for_a_background_child(self) -> None:
+        began = time.monotonic()
+        R.run_extra(self.tree, "sleep 20 & echo hi", 10, self.lines.append)
+        self.assertLess(time.monotonic() - began, 8)
+        self.assertEqual(self.lines[-1], "extra stage: passed: hi")
+
+    def test_a_timed_out_extra_stage_ends_though_a_daemon_holds_its_output(self) -> None:
+        daemon = f"{sys.executable} -c 'import os, time; os.setsid(); time.sleep(20)' &"
+        began = time.monotonic()
+        with self.assertRaisesRegex(R.ReadyError, "timed out after 0.5 s(.|\\n)*started"):
+            R.run_extra(self.tree, f"{daemon} echo started; sleep 20", 0.5, self.lines.append)
+        self.assertLess(time.monotonic() - began, 8)
+
+    def test_a_refused_group_kill_still_ends_the_stage(self) -> None:
+        with mock.patch.object(R.os, "killpg", side_effect=PermissionError("not allowed")), \
+                self.assertRaisesRegex(R.ReadyError, "timed out after 0.5 s"):
+            R.run_extra(self.tree, "sleep 20", 0.5, self.lines.append)
+
     def test_make_passes_ready_extra(self) -> None:
         out = subprocess.run(["make", "-n", "ready", "FILES=a", "MSG=x", "READY_EXTRA=echo 'hi'"], cwd=ROOT,
                              capture_output=True, text=True)

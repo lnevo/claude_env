@@ -6,7 +6,8 @@ each other. The main checkout stays on main.
 
   worktrees.py new <topic> [--agent claude] [--project P --lane L]   make .claude/worktrees/<topic> on
                                               agent/<agent>/<topic> from origin/main, and log a `worktree` event
-  worktrees.py sweep [--dry-run] [--keep DIR] [--budget S] [--landed BRANCH]   remove merged worktrees
+  worktrees.py sweep [--dry-run] [--keep DIR] [--budget S] [--landed BRANCH --land-pid PID]   remove merged
+                                              worktrees
 
 `new` sets core.hooksPath (HOOKS_PATH) and the git merge drivers (MERGE_DRIVERS), checks out the submodules the
 checks need (CHECK_SUBMODULES; a fetch failure is reported and the worktree is still made), links the gitignored
@@ -19,7 +20,8 @@ branch, and so its PRs, to a wiki/projects page and a lane on the status portal.
   every merged PR, not one per worktree), so no local commit is lost;
 - the merge is at least GRACE (30 minutes) old, so a session can finish in a worktree it just merged; --landed
   BRANCH (make land, once main's push run is green) skips that wait for BRANCH's worktree when it is unlocked and
-  its commit is on origin/main; every other rule still holds;
+  its commit is on origin/main; every other rule still holds; --land-pid names that land job, whose own process
+  and ticket do not keep a worktree;
 - it has no uncommitted or untracked changes, and no submodule holds unpushed commits, changes or a stash;
 - it is not at or above a --keep directory;
 - no live process or land ticket runs from it (worktree_busy.Busy);
@@ -261,7 +263,7 @@ def remove_one(tree: Worktree, main: str) -> str | None:
 
 
 def sweep(dry_run: bool = False, keep: list[str] | None = None, budget: float | None = None,
-          repo: str | Path | None = None, landed: str = "") -> list[str]:
+          repo: str | Path | None = None, landed: str = "", land_pid: int = 0) -> list[str]:
     """Remove merged worktrees; return one line per worktree acted on or kept for a reason. `landed` names the
     branch make land just merged with main green (no GRACE wait for its unlocked worktree on origin/main)."""
     keep = keep or []
@@ -276,7 +278,7 @@ def sweep(dry_run: bool = False, keep: list[str] | None = None, budget: float | 
     by_branch = merged_by_branch(main)
     if by_branch is None:
         return ["worktree sweep skipped: GitHub could not list the merged PRs"]
-    busy = Busy.scan()
+    busy = Busy.scan(land_pid)
     remove, kept = plan(trees[:1] + candidates, lambda t: merged_at(t, main, by_branch.get(t.branch or "", [])),
                         keep, is_dirty, busy=busy.why, risk=submodule_risk,
                         landed=lambda t: bool(landed) and t.branch == landed and not t.locked
@@ -375,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sweep.add_argument("--budget", type=float, help="seconds of removing after which no removal starts")
     p_sweep.add_argument("--keep", action="append", default=[], help="never remove the worktree holding this")
     p_sweep.add_argument("--landed", default="", help="the branch make land just merged, main green: no grace wait")
+    p_sweep.add_argument("--land-pid", type=int, default=0, help="the land job running this sweep: it holds nothing")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "new":
@@ -384,7 +387,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"warning: {w}", file=sys.stderr)
             print(path)
         else:
-            for line in sweep(args.dry_run, args.keep, args.budget, landed=args.landed) or ["no merged worktrees"]:
+            lines = sweep(args.dry_run, args.keep, args.budget, landed=args.landed, land_pid=args.land_pid)
+            for line in lines or ["no merged worktrees"]:
                 print(line)
     except (GitCommandError, WorktreeError) as err:
         print(f"error: {err}", file=sys.stderr)

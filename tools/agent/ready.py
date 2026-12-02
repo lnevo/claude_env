@@ -303,18 +303,24 @@ def run_extra(repo: Path, command: str, timeout: float, say: Callable[[str], Non
         say("extra stage: skipped, READY_EXTRA is not set in the Makefile")
         return
     say(f"extra stage: {command} (READY_EXTRA, up to {timeout:g} s)")
-    with subprocess.Popen(["sh", "-c", command], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, start_new_session=True) as proc:
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as log:
+        proc = subprocess.Popen(["sh", "-c", command], cwd=repo, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            text, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            os.killpg(proc.pid, signal.SIGKILL)     # its whole process group, so no child holds the pipe open
-            text, _ = proc.communicate()
-            tail = "\n".join(text.strip().splitlines()[-EXTRA_TAIL:])
-            raise ReadyError(f"extra stage timed out after {timeout:g} s: {command}\n{tail}".rstrip()) from exc
-    out = text.strip().splitlines()
-    if proc.returncode != 0:
-        raise ReadyError(f"extra stage failed ({proc.returncode}): {command}\n" + "\n".join(out[-EXTRA_TAIL:]))
+            code: int | None = proc.wait(timeout=timeout)     # the shell itself, not whatever it left running
+        except subprocess.TimeoutExpired:
+            code = None
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)     # its whole process group
+            except OSError:                             # gone already, or a group macOS will not signal
+                proc.kill()
+            proc.wait()
+        log.seek(0)
+        out = log.read().strip().splitlines()[-EXTRA_TAIL:]
+    if code is None:
+        raise ReadyError(f"extra stage timed out after {timeout:g} s: {command}\n" + "\n".join(out))
+    if code != 0:
+        raise ReadyError(f"extra stage failed ({code}): {command}\n" + "\n".join(out))
     say(f"extra stage: passed{': ' + out[-1] if out else ''}")
 
 

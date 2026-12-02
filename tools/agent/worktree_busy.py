@@ -3,7 +3,8 @@
 Two things keep a worktree, and no sweep removes it while either holds:
 
 - **A live process** has its current folder at or under the worktree: one `lsof -d cwd` call for every process,
-  or /proc/<pid>/cwd where there is no lsof. The sweep's own process does not count. When no scan can be made,
+  or /proc/<pid>/cwd where there is no lsof. The sweep's own process does not count, nor the land job that
+  started it (`land_pid`: worktrees.py sweep --land-pid, from make land's housekeeping). When no scan can be made,
   every worktree counts as busy, so a sweep that cannot look removes nothing.
 - **A live land ticket** (tools/agent/land_queue.py) names the worktree as its checkout and its job's pid runs.
   Tickets are NNNNNN.json files in the queue folder with "checkout" and "pid" keys; one that cannot be read is skipped,
@@ -116,8 +117,8 @@ def process_cwds(proc: Path = Path("/proc")) -> list[tuple[int, str]] | None:
     return None
 
 
-def ticket_checkouts(folder: Path | None) -> list[tuple[str, str]]:
-    """(ticket name, checkout) for each land ticket whose job pid runs."""
+def ticket_checkouts(folder: Path | None, skip_pid: int = 0) -> list[tuple[str, str]]:
+    """(ticket name, checkout) for each land ticket whose job pid runs, but skip_pid's."""
     if folder is None or not folder.is_dir():
         return []
     found = []
@@ -127,7 +128,7 @@ def ticket_checkouts(folder: Path | None) -> list[tuple[str, str]]:
             checkout, pid = str(data.get("checkout") or ""), int(data.get("pid") or 0)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
-        if checkout and pid > 0 and pid_running(pid):
+        if checkout and pid > 0 and pid != skip_pid and pid_running(pid):
             found.append((path.stem, checkout))
     return found
 
@@ -144,16 +145,17 @@ class Busy:
     """One scan of the processes and the land queue; `why(path)` says what holds a worktree, or None. The scan is
     made at the first `why` call (`scans` counts them), so a sweep with nothing to remove makes none."""
 
-    def __init__(self, load: Scan, me: int | None = None) -> None:
+    def __init__(self, load: Scan, me: int | None = None, land_pid: int = 0) -> None:
         self.load: Scan | None = load
         self.cwds: list[tuple[int, str]] | None = None
         self.tickets: list[tuple[str, str]] = []
         self.me = os.getpid() if me is None else me
+        self.land_pid = land_pid        # the land job that started this sweep: neither its process nor its ticket
         self.scans = 0
 
     @classmethod
-    def scan(cls) -> Busy:
-        return cls(lambda: (process_cwds(), ticket_checkouts(queue_dir())))
+    def scan(cls, land_pid: int = 0) -> Busy:
+        return cls(lambda: (process_cwds(), ticket_checkouts(queue_dir(), land_pid)), land_pid=land_pid)
 
     def why(self, path: str) -> str | None:
         if self.load is not None:
@@ -162,7 +164,7 @@ class Busy:
             self.scans += 1
         if self.cwds is None:
             return "in use for all the sweep knows: no process scan could be made (lsof or /proc)"
-        pids = sorted({pid for pid, folder in self.cwds if pid != self.me and at_or_under(folder, path)})
+        pids = sorted({pid for pid, folder in self.cwds if pid not in (self.me, self.land_pid) and at_or_under(folder, path)})
         if pids:
             shown = ", ".join(str(p) for p in pids[:3]) + (f" and {len(pids) - 3} more" if len(pids) > 3 else "")
             return f"in use: process {shown} runs in it"

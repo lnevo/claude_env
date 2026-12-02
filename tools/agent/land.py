@@ -26,11 +26,15 @@ behind others; 4 and 5 only at the head of the queue:
 5. Main's push run of WORKFLOW for the merge commit, found by its full 40-character SHA, is watched to the end and
    reported.
 6. After the ticket is released and the result is written (make land-wait does not wait for it), a land that merged
-   with main's push run watched green runs the housekeeping (HOUSEKEEPING, each for up to HOUSEKEEPING_TIMEOUT s):
-   `worktrees.py sweep --landed <branch>`, which removes the merged branch's own worktree at once when it is
-   unlocked, clean, idle and on origin/main (other merged worktrees keep the sweep's grace), then `orient.py
-   drop-stale`, which removes the Claimed lines whose worktree is gone. Their lines go to the land log; nothing
-   there changes the exit code.
+   with main's push run watched green runs the housekeeping (HOUSEKEEPING, each for up to HOUSEKEEPING_TIMEOUT s,
+   the scripts and their folder in the main checkout, since the landed worktree may go): `worktrees.py sweep
+   --landed <branch> --land-pid <this job>`, which removes the merged branch's own worktree at once when it is
+   unlocked, clean, idle and on origin/main (other merged worktrees keep the sweep's grace; this job's process
+   and ticket hold nothing), then `orient.py drop-stale`, which removes the Claimed lines whose worktree is gone.
+   Their lines go to the land log; nothing there changes the exit code.
+
+The background job runs with its current folder in the main checkout, so it never holds the worktree `make land`
+was started from; its ticket still names that worktree, which keeps it from other sweeps while the job runs.
 
 Exit 0 when the PR merged and main's run passed, 1 when it stopped before the merge (nothing merged), 2 for a bad
 call, 4 (MAIN_RED_EXIT) when it merged and main's run ended red, 5 (UNWATCHED_EXIT) when it merged but main's run
@@ -56,13 +60,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from land_queue import (LOG_DIR, QUEUE_DIR, LandQueue, Ticket, append_event, event_line, log_path,  # noqa: E402
                         session_name, write_result)
+from ready_rules import ReadyError, main_checkout  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = os.environ.get("LAND_CHECK") or "check"
 WORKFLOW = os.environ.get("LAND_WORKFLOW") or "check.yml"
 GH_TIMEOUT = 60
-LANDED = "{branch}"         # replaced by the merged branch in a HOUSEKEEPING step
-HOUSEKEEPING = (("tools/agent/worktrees.py", "sweep", "--landed", LANDED), ("tools/agent/orient.py", "drop-stale"))
+LANDED, JOB = "{branch}", "{pid}"     # replaced by the merged branch and this job's pid in a HOUSEKEEPING step
+HOUSEKEEPING = (("tools/agent/worktrees.py", "sweep", "--landed", LANDED, "--land-pid", JOB),
+                ("tools/agent/orient.py", "drop-stale"))
 HOUSEKEEPING_TIMEOUT = 300  # seconds per housekeeping step
 POLL = 15                   # seconds between polls
 REGISTER_WAIT = 600         # seconds to wait for GitHub to register a check run or a push run
@@ -434,8 +440,9 @@ class Lander:
 def run_housekeeping(branch: str, root: Path = ROOT) -> list[str]:
     """Each HOUSEKEEPING step from the checkout `root`; its output lines, and a line for a step that failed."""
     out = [f"housekeeping after the merge of {branch}:"]
+    fill = {LANDED: branch, JOB: str(os.getpid())}
     for script, *args in HOUSEKEEPING:
-        argv = [sys.executable, str(root / script), *(branch if arg == LANDED else arg for arg in args)]
+        argv = [sys.executable, str(root / script), *(fill.get(arg, arg) for arg in args)]
         try:
             done = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=HOUSEKEEPING_TIMEOUT)
@@ -447,6 +454,14 @@ def run_housekeeping(branch: str, root: Path = ROOT) -> list[str]:
         if done.returncode != 0:
             out.append(f"  {Path(script).name} exited {done.returncode}")
     return out
+
+
+def main_root(path: Path = ROOT) -> Path:
+    """The main checkout of the repo `path` is in, or `path` itself when git cannot say."""
+    try:
+        return main_checkout(path)
+    except (ReadyError, OSError):
+        return path
 
 
 def already_queued(ticket: Ticket, log_dir: Path = LOG_DIR) -> str:
@@ -512,8 +527,9 @@ def detach(a: argparse.Namespace, queue_dir: Path = QUEUE_DIR, log_dir: Path = L
         with log.open("a", encoding="utf-8") as out:
             out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} make land PR={a.pr}: ticket {ticket.number}\n")
             out.flush()
-            job = spawn([sys.executable, str(Path(__file__).resolve()), *job_args(a, ticket.path)], cwd=checkout,
-                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+            job = spawn([sys.executable, str(Path(__file__).resolve()), *job_args(a, ticket.path)],
+                        cwd=main_root(checkout), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                        start_new_session=True)
     except BaseException:
         queue.release(ticket)
         raise
@@ -531,7 +547,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if e.code == 0 else 2
     if not a.watch:
         return detach(a)
-    lander = Lander(poll=a.poll, log_dir=LOG_DIR, housekeeping=run_housekeeping)
+    root = main_root()
+    lander = Lander(poll=a.poll, log_dir=LOG_DIR, housekeeping=lambda branch: run_housekeeping(branch, root))
     code = lander.land(a.pr, watch_main=not a.no_watch_main, squash=a.squash, ticket=a.ticket)
     if lander.ticket_number is not None:
         try:
