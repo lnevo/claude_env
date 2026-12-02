@@ -121,6 +121,48 @@ class SimpleCommands(unittest.TestCase):
             line = f"echo $({line})"
         self.assertRaises(shell_parse.TooDeep, shell_parse.simple_commands, line)
 
+    def test_reread_text_is_marked_and_gets_no_loops(self) -> None:
+        for text in ("for p in a; do bash -c 'x $p'; done", "for p in a; do eval 'x $p'; done",
+                     "for p in a; do echo $(sh -c 'x $p'); done", "for p in a; do bash <<E\nx $p\nE\ndone"):
+            with self.subTest(text=text):
+                x = [c for c in shell_parse.simple_commands(text) if c.words[:1] == ("x",)]
+                self.assertEqual([(c.reparsed, c.loops) for c in x], [(True, ())])
+        self.assertFalse(any(c.sets_line for c in shell_parse.simple_commands("cd /x && F=1; git log")))
+
+    def test_env_split_string_and_su_command_are_read_again(self) -> None:
+        for text in ('env -S "git push"', "env --split-string='git push'", 'env -i -S"git push"',
+                     'env -uX -S "git" push',
+                     'su -c "git push"', "su root -c 'git push'", "su --command='git push' root", "su -lc 'git push'",
+                     "for p in a; do su -c 'git push $p'; done"):
+            with self.subTest(text=text):
+                found = [c for c in shell_parse.simple_commands(text) if c.words[:2] == ("git", "push")]
+                self.assertEqual([(c.reparsed, c.loops) for c in found], [(True, ())])
+        self.assertEqual(programs("env A=1 git log"), [("git", "log")])
+        self.assertEqual(programs("su root"), [("su", "root")])
+
+    def test_loop_bodies_carry_their_loops(self) -> None:
+        def loops(text: str) -> list[tuple[str, tuple]]:
+            return [(c.words[0], c.loops) for c in shell_parse.simple_commands(text) if c.words]
+        Loop = shell_parse.Loop
+        self.assertEqual(loops("for p in a b; do x $p; done; y $p"),
+                         [("x", (Loop("p", ("a", "b")),)), ("y", ())])
+        self.assertEqual(loops("for a in 1; do for b in 2 3; do x; done; y; done"),
+                         [("x", (Loop("a", ("1",)), Loop("b", ("2", "3")))), ("y", (Loop("a", ("1",)),))])
+        self.assertEqual(loops("for p in a; do echo $(x $p); done"),
+                         [("x", (Loop("p", ("a",)),)), ("echo", (Loop("p", ("a",)),))])
+        self.assertEqual(loops("for p in a; do if t; then x; fi; done"),
+                         [("t", (Loop("p", ("a",)),)), ("x", (Loop("p", ("a",)),))])
+        for text in ("for p in *.py; do x; done", "for p in $(ls); do x; done", "for p in {a,b}; do x; done",
+                     "for p in '$a'; do x; done", "for p in ~/a; do x; done", "for p in; do x; done",
+                     "for p; do x; done", 'for p in "$a"; do x; done'):
+            with self.subTest(text=text):
+                self.assertEqual([c.loops for c in shell_parse.simple_commands(text) if c.words[:1] == ("x",)],
+                                 [(Loop("p", None),)])
+        # a loop's own header runs before its name is set; text in -c and a stray closer give no loops
+        self.assertEqual(loops("for p in a; do for q in $(x); do :; done; done")[0], ("x", (Loop("p", ("a",)),)))
+        self.assertEqual(loops("bash -c 'for p in a; do x; done'")[-1], ("x", ()))
+        self.assertEqual(loops("done; for p in a; do x; done")[-1], ("x", ()))
+
     def test_spec_forms(self) -> None:
         """The acceptance forms, each hiding a git push."""
         for line in ("echo $(git push)", "echo `echo \\`git push\\``", "echo x | xargs git push",

@@ -332,6 +332,100 @@ class SubagentGuard(unittest.TestCase):
                 done = run(SUBAGENT_GUARD, command, str(ROOT))
                 self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_literal_for_loops_bind_each_word(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_loops")
+        guard.configure(CONFIG)
+        for command in (
+            'for p in a.csv b.csv; do python3 tools/x/query.py node "$p"; done',
+            'for t in a.py b.py; do python3 -m unittest -q "$t"; done', 'for n in 12 14; do gh pr view "$n"; done',
+            "for a in log show; do for b in HEAD main; do git $a $b; done; done",
+            'for p in x.py; do python3 -m unittest discover -s tools/audit/tests -p "$p"; done',     # -p sets nothing
+            'cd /w; for q in alpha beta.csv; do echo "== $q"; python3 tools/x/query.py find "$q" 2>&1 | head -12; '
+            'done; git ls-files -s vendor | head',
+            'cd /w/tools/x; for t in test_a test_b; do echo "== $t"; python3 -m unittest tests.$t 2>&1 | tail -3; done',
+            "cd /w; for n in 12 14; do gh pr view $n --json number,state -q '[.number,.state]|@tsv'; done",
+            'cd /w; for p in docs/a.md docs/b.md; do echo "$p $(git log -1 --format=%ad --date=short -- $p)"; done',
+            "for n in borders grid; do c=$(git grep -lw \"$n\" -- docs | wc -l | tr -d ' '); echo \"$n $c\"; done",
+            "cd /w; F=tools/x/y.py; sed -n 12p $F; git show origin/main:$F | awk 'length($0)>120' | wc -l",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+        for command in (
+            'for b in main x; do git push origin "$b"; done', "for s in log push; do git $s; done",
+            "for a in log; do for b in show push; do git $b; done; done", "for p in log; do :; done; git $p",
+            "for f in *.py; do git log -- $f; done", "for c in $(git log --format=%h); do git show $c; done",
+            "for f in a/{b,c}; do git log -- $f; done", 'for f in "$X"; do git log $f; done',
+            "for p in log; do p=push; git $p; done", "for p in log; do read p; git $p; done",
+            "for p in log; do printf -vp push; git $p; done",
+            "for p in log; do for p in push; do :; done; git $p; done",
+            "bash -c 'for p in log; do git $p; done'", "for PATH in /tmp; do git log; done",
+            "for p in log; do echo $(git $p push); done; for q in push; do echo $(git $q); done",
+            # a nested shell, eval or watch reads its text again, without the loop's name
+            "for p in status; do bash -c 'git $p push origin'; done",
+            'for p in status; do bash -c "git \\$p push origin"; done',
+            "for p in status; do eval 'git $p push origin'; done",
+            "for p in status; do sh -c 'echo $(git $p push)'; done",
+            "for p in status; do echo $(bash -c 'git $p push'); done",
+        ):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.problem(command), "")
+        words = " ".join(f"w{i}" for i in range(17))
+        done = run(SUBAGENT_GUARD, f"for a in {words}; do for b in {words}; do git $a $b; done; done", str(ROOT))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("too many loop combinations", done.stderr)
+        self.assertEqual(guard.block_rule(done.stderr), "unresolved expansion")
+
+    def test_a_line_that_names_ifs_leaves_unquoted_expansions_unresolved(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_ifs")
+        guard.configure(CONFIG)
+        for command in ("IFS=x; for v in pushxorigin; do git $v; done", "for v in pushxorigin; do IFS=x; git $v; done",
+                        "IFS=@; for v in push@origin; do git $v; done", "IFS=x; V=pushxorigin; git $V",
+                        "V=pushxorigin; IFS=x git $V", "V=pushxorigin; export I\"\"FS=x; git $V",
+                        "V=pushxorigin; bash -c 'IFS=x'; git $V"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        self.assertEqual(guard.problem('IFS=x; for v in a b; do python3 tools/x/query.py node "$v"; done'), "")
+        self.assertEqual(guard.problem('IFS=x; V=log; git "$V" -1'), "")
+
+    def test_names_a_builtin_or_zsh_may_change_stay_unresolved(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_implicit")
+        guard.configure(CONFIG)
+        for command in (
+            'declare "$(printf I)FS=x"; c=.xpush; git -C $c', "x=I; export ${x}FS=x; c=.xpush; git -C $c",
+            # read, select, mapfile and getopts set a name the line does not write out
+            "REPLY=status; read <<< push; git $REPLY", "for REPLY in status; do read; git $REPLY; done <<< push",
+            "REPLY=log; select x in a; do :; done; git $REPLY", "MAPFILE=log; mapfile <<< push; git $MAPFILE",
+            "OPTARG=log; getopts a: x -a push; git $OPTARG", "p=log; read -r p <<< push; git $p",
+            "p=log; mapfile p <<< push; git $p", "p=log; getopts ab p; git $p",
+            # zsh reads a subscript or a modifier after a bare name
+            "c=xpush; git $c[2,-1]", "c=push; git $c:s/p/p/", "c=x; git $c(e)", "for c in x; do git $c[1]; done",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        for command in ("c=log; git ${c} -1", "declare F=log; git $F -1", "for c in log; do git ${c}; done"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+
+    def test_assignments_after_and_and_stay_unresolved(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_and")
+        guard.configure(CONFIG)
+        for command in ("cd /tmp; F=log; git $F -1", "F=log && git $F -1"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+        # when the left side fails, F keeps what the shell's profile gave it, which the guard cannot see
+        self.assertNotIn("CLAUDE_GUARD_PROFILE_F", os.environ)
+        for command in ("false && CLAUDE_GUARD_PROFILE_F=x; git $CLAUDE_GUARD_PROFILE_F origin",
+                        "cd /tmp && F=log; git $F -1", "cd /tmp && export F=log; git $F",
+                        "true && F=a && G=b; git log $F$G", "cd /tmp && F=$(echo log); git $F",
+                        "F=x git show origin/main:$F", "F=$(git ls-files | head -1); git diff -- $F",
+                        "F=log; echo ${F:=push}; git $F"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        message = run(SUBAGENT_GUARD, "F=$(echo log); git $F", str(ROOT)).stderr
+        self.assertIn("What passes", message)
+        self.assertIn("for NAME in", message)
+        self.assertIn("not after `&&`", message)
+
     def test_ansi_c_quoting_with_an_escape_is_blocked(self) -> None:
         for command in ("git $'\\x70ush' origin HEAD", "git $'\\160ush'", "$'\\x67it' push", "python3 $'\\x2e'"):
             with self.subTest(command=command):
