@@ -26,17 +26,26 @@ An interpreter's code is read for what acts (inline_acts): its arguments and the
 
 Variables: a `$NAME` or `${NAME}` is replaced by the value a plain `NAME=value` earlier in the same line gives it
 (an unquoted value is split into words), and the command is checked as it would run. Only an assignment in the
-top-level sequence counts (shell_parse's `sets_line`), and only for the commands after it. A name counts as
-resolved only when that assignment is the one place the line names it, and its value holds only SAFE_VALUE
-characters. Any other expansion is unresolved: it blocks the command when it stands in the program word or in a
-command the guard reads the arguments of (EXPANSION_GUARDED, the interpreters and the blocked programs). Quoted
-`'$x'` and escaped `\\$x` are plain text. `git -c key=value` and `--config-env` pass only with a key in GIT_SAFE_KEY.
-A line that sets one of GIT_RUNNING_ENV and runs git, gh, make or ready.py is blocked.
+top-level sequence counts (shell_parse's `sets_line`), and only for the commands after it (not after `&&`: when
+the left side fails the name keeps a value the line does not show). In the body of a `for` loop over literal
+SAFE_VALUE words the name takes each word, but not in text a shell reads again (`bash -c`, eval). A command is
+checked with every combination of its loop names' words (MAX_COMBINATIONS at most, past which it blocks), and any
+one that blocks blocks the line. A name counts as resolved only when that assignment or `for` header is the one
+place the line names it, and its value holds only SAFE_VALUE characters. Any other expansion is unresolved: it
+blocks the command when it stands in the program word or in a command the guard reads the arguments of
+(EXPANSION_GUARDED, the interpreters and the blocked programs). Quoted `'$x'` and escaped `\\$x` are plain text. In
+a line that names IFS anywhere (it may change how a value splits), or whose `declare` or kin sets a name that is
+not written out, every unquoted expansion is unresolved. A name the line uses as `$c[`, `$c:` or `$c(` (zsh reads a
+subscript or modifier there) is unresolved, and so are REPLY, MAPFILE, OPTARG and OPTIND in a line that runs the
+builtin that sets them (IMPLICIT).
+`git -c key=value` and `--config-env` pass only with a key in GIT_SAFE_KEY. A line that sets one of
+GIT_RUNNING_ENV and runs git, gh, make or ready.py is blocked.
 
 This is a guardrail against mistakes, not a security boundary: it reads the command text, so a script that runs
 git itself is not seen. It fails closed: any error inside the guard, its config among them, blocks the command
 (exit 2). The message reads "Blocked for subagents: ... Report it to the main session instead."
 """
+import dataclasses
 import json
 import os
 import re
@@ -107,6 +116,10 @@ EXPANSION = re.compile(r"(?P<sigil>[" + DOLLARS + r"])(?:\{(?P<brace>[^}]*)\}|(?
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SAFE_VALUE = re.compile(r"[A-Za-z0-9_./,:=@%+~ \t-]*")
 SETS_VARIABLES = shell_parse.SETTERS
+# Builtins that set a variable the line does not name; a line that runs one leaves those names unresolved.
+IMPLICIT = {"read": ("REPLY",), "select": ("REPLY",), "mapfile": ("MAPFILE",), "readarray": ("MAPFILE",),
+            "getopts": ("OPTARG", "OPTIND")}
+MAX_COMBINATIONS = 256      # value combinations one command is checked with
 EXPANSION_GUARDED = {"git", "gh", "make", "ssh", "scp", "rsync", "source", "."}
 REMOTE_TEXT = re.compile(r"[A-Za-z0-9_./~:,@+* \t;|-]+")
 # Programs a subagent may run on a remote host. None of them can write a file or run another program.
@@ -293,6 +306,21 @@ def set_here(cmd: SimpleCommand) -> list[tuple[str, str]]:
             if NAME.match(w)]
 
 
+def named_once(command: str, name: str, options: bool = False) -> bool:
+    """True when the line names `name` in one place only, not counting its `$NAME` and `${NAME}` expansions. A
+    `${NAME:=x}` or an option cluster that ends in it (`printf -vNAME`) sets it, so the line names it twice. With
+    `options`, an option word that is the name alone (`-p` for `p`) does not count: it sets nothing. A `$NAME[`,
+    `$NAME:` or `$NAME(` (a zsh subscript or modifier), or a builtin in IMPLICIT that sets it, counts too."""
+    plain = command.translate(shell_parse.UNMARK)
+    if name == "_" or any(name in names and re.search(r"(?<![\w.-])" + builtin + r"(?![\w.-])", plain)
+                          for builtin, names in IMPLICIT.items()):
+        return False
+    if re.search(r"\$\{" + name + r":?=|\$" + name + r"[\[:(]|(?<![\w-])-[A-Za-z]+" + name + r"(?!\w)", plain):
+        return False
+    before = r"(?<![\w${-])" if options else r"(?<![\w${])"
+    return len(re.findall(before + name + r"(?!\w)", plain)) == 1
+
+
 def settable(command: str, parsed: list[SimpleCommand]) -> set[str]:
     """The names the line sets once, by a plain assignment, and names nowhere else: `read F`, `for F in` or a
     second assignment leave a name out."""
@@ -300,9 +328,23 @@ def settable(command: str, parsed: list[SimpleCommand]) -> set[str]:
     for cmd in parsed:
         for name, _value in set_here(cmd):
             times[name] = times.get(name, 0) + 1
-    plain = command.translate(shell_parse.UNMARK)
-    return {name for name, count in times.items() if count == 1 and name != "_"
-            and len(re.findall(r"(?<![\w${])" + name + r"(?!\w)", plain)) == 1}
+    return {name for name, count in times.items() if count == 1 and named_once(command, name)}
+
+
+def combinations(command: str, cmd: SimpleCommand, variables: dict[str, str]) -> list[dict[str, str]]:
+    """`variables` once for each combination of the words of the `for` loops around `cmd` whose names it uses, each
+    loop bound where its words are literal and SAFE_VALUE and its header is the one place the line names it; any
+    other loop name is unresolved. [] past MAX_COMBINATIONS."""
+    used = {match["name"] or match["brace"] for text in (*cmd.words, *cmd.assigned.values())
+            for match in EXPANSION.finditer(text)}
+    found = [dict(variables)]
+    for name, words in cmd.loops:
+        bound = words and named_once(command, name, options=True) and all(SAFE_VALUE.fullmatch(w) for w in words)
+        found = [{**got, name: w} for got in found for w in words or ()] if bound and name in used else \
+            [{k: v for k, v in got.items() if k != name} for got in found]
+        if len(found) > MAX_COMBINATIONS:
+            return []
+    return found
 
 
 def take_assignments(cmd: SimpleCommand, variables: dict[str, str], allowed: set[str]) -> None:
@@ -317,7 +359,8 @@ def take_assignments(cmd: SimpleCommand, variables: dict[str, str], allowed: set
             variables.pop(name, None)
 
 
-def expand_word(word: str, variables: dict[str, str], split: bool = True) -> tuple[list[str], list[str]]:
+def expand_word(word: str, variables: dict[str, str], split: bool = True, ifs: bool = False
+                ) -> tuple[list[str], list[str]]:
     """A marked word with the `variables` put in: (the words it gives, unmarked; the expansions left unresolved).
     The value of an unquoted expansion is split at spaces, as the shell does; the text around it is not."""
     unresolved: list[str] = []
@@ -330,7 +373,7 @@ def expand_word(word: str, variables: dict[str, str], split: bool = True) -> tup
     last = 0
     for match in EXPANSION.finditer(word):
         name = match["name"] or match["brace"]
-        if name is not None and NAME.fullmatch(name) and name in variables:
+        if name is not None and NAME.fullmatch(name) and name in variables and not (ifs and match["sigil"] == "$"):
             pieces += [(word[last:match.start()], False), (variables[name], split and match["sigil"] == "$")]
         else:
             unresolved.append(match[0].translate(shell_parse.UNMARK))
@@ -357,13 +400,13 @@ def expand_word(word: str, variables: dict[str, str], split: bool = True) -> tup
     return words, unresolved
 
 
-def expanded(cmd: SimpleCommand, variables: dict[str, str]) -> tuple[SimpleCommand, str]:
+def expanded(cmd: SimpleCommand, variables: dict[str, str], ifs: bool = False) -> tuple[SimpleCommand, str]:
     """The command with the line's variables put in, and '' or why it is blocked: an unresolved expansion in its
     program word, or in a command whose arguments the guard reads."""
     words: list[str] = []
     unresolved: list[str] = []
     for i, word in enumerate(cmd.words):
-        got, left = expand_word(word, variables)
+        got, left = expand_word(word, variables, ifs=ifs)
         if left and i == 0:
             marks = shell_parse.QUOTED_DOLLAR + shell_parse.ANSI_C
             if "/" not in word or re.search(r"[$`()" + marks + "]", word.rsplit("/", 1)[1]):
@@ -376,12 +419,16 @@ def expanded(cmd: SimpleCommand, variables: dict[str, str]) -> tuple[SimpleComma
         got, left = expand_word(value, variables, split=False)
         assigned[name] = got[0]
         unresolved += left
-    done = SimpleCommand(tuple(words), assigned, cmd.stdin, cmd.from_input, cmd.sets_line)
+    done = dataclasses.replace(cmd, words=tuple(words), assigned=assigned)
     program = base(words[0]) if words else ""
     if unresolved and (program in EXPANSION_GUARDED or INTERPRETER.fullmatch(program) or blocked_name(program)):
-        return done, (f"{unresolved[0]} is a value the guard cannot resolve in a {program} command (set it with "
-                      f"NAME=value earlier in the same line, or write it out): {shlex.join(words)}")
+        return done, (f"{unresolved[0]} is a value the guard cannot resolve in a {program} command: "
+                      f"{shlex.join(words)}. {RESOLVES}")
     return done, ""
+
+
+RESOLVES = ("What passes: the value written out; NAME=value at the start of the line or after `;` (not after "
+            "`&&`); a `for NAME in` loop over written-out words. $(...), a glob or a loop name in `bash -c` blocks.")
 
 
 def inline_acts() -> re.Pattern[str]:
@@ -462,20 +509,27 @@ def problem(command: str) -> str:
     except shell_parse.TooDeep:
         return "nested shells"
     allowed = settable(command, parsed)
+    ifs = "IFS" in command or any("IFS" in w for c in parsed for w in (*c.words, *c.assigned)) or any(
+        not w.startswith("-") and not NAME.fullmatch(w.split("=", 1)[0])           # declare "$(printf I)FS=x"
+        for c in parsed if c.words and c.words[0] in SETS_VARIABLES for w in c.words[1:])
     variables: dict[str, str] = {}
     runs_git, git_env = "", ""
     for marked in parsed:
-        cmd, found = expanded(marked, variables)
-        found = found or check_command(cmd)
-        if found:
-            return found
+        each = combinations(command, marked, variables)
+        if not each:
+            return f"too many loop combinations: the guard cannot resolve over {MAX_COMBINATIONS}; split the loop"
+        for scope in each:
+            cmd, found = expanded(marked, scope, ifs)
+            found = found or check_command(cmd)
+            if found:
+                return found
+            program = base(cmd.words[0]) if cmd.words else ""
+            if program in RUNS_GIT or (cmd.words and (ready_call(program, list(cmd.words[1:])) is not None
+                                                      or sync_call(program, list(cmd.words[1:])) is not None)):
+                runs_git = runs_git or program
+            names = list(cmd.assigned) + [name for name, _value in set_here(cmd)] + [lp.name for lp in cmd.loops]
+            git_env = git_env or next((n for n in names if GIT_RUNNING_ENV.fullmatch(n)), "")
         take_assignments(marked, variables, allowed)
-        program = base(cmd.words[0]) if cmd.words else ""
-        if program in RUNS_GIT or (cmd.words and (ready_call(program, list(cmd.words[1:])) is not None
-                                                  or sync_call(program, list(cmd.words[1:])) is not None)):
-            runs_git = runs_git or program
-        names = list(cmd.assigned) + [name for name, _value in set_here(cmd)]
-        git_env = git_env or next((n for n in names if GIT_RUNNING_ENV.fullmatch(n)), "")
     if runs_git and git_env:
         return f"{git_env} set in a line that runs {runs_git} (git reads a program, config or code from it)"
     return ""
