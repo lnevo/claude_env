@@ -51,8 +51,7 @@ class HookTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for script, body in ((H.ORIENT, 'print("Claims (0): none")'),
                                  (H.SWEEP, 'print("removed /x/y (agent/claude/y, PR merged)")'),
-                                 (H.STATUS, 'import sys; print("bad entry"); sys.exit(1)'),
-                                 (H.PRUNE, "")):
+                                 (H.PRUNE, 'import sys; print("bad prune"); sys.exit(1)')):
                 Path(d, script).parent.mkdir(parents=True, exist_ok=True)
                 Path(d, script).write_text(body + "\n")
             with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": d}):
@@ -61,7 +60,7 @@ class HookTest(unittest.TestCase):
             self.assertEqual(lines[1], "Claims (0): none")
             self.assertTrue(lines[2].startswith("Worktree sweep: removed 1, kept 0; details: "), lines)
             self.assertIn("removed /x/y", Path(d, H.LOG).read_text())
-            self.assertTrue(any(line.startswith("wiki/STATUS.md: bad entry") for line in lines), lines)
+            self.assertEqual(lines[-1], "Progress prune failed: exit 1")
 
     def test_timeout_is_one_line(self) -> None:
         with tempfile.TemporaryDirectory() as d:

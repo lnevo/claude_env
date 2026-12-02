@@ -19,7 +19,7 @@ sys.exit(1 if name in os.environ.get("STUB_FAIL", "").split() else 0)
 VERDICT_STUB = """import os
 print(os.environ.get("STUB_VERDICT", "full: stub"))
 """
-STUBS = ("tools/audit/check_agent_docs.py", "tools/audit/check_tracked_policy.py", "tools/agent/status.py",
+STUBS = ("tools/audit/check_agent_docs.py", "tools/audit/check_tracked_policy.py",
          "tools/audit/check_mypy.py", "tools/audit/check_habits.py", "tools/audit/check_py_sizes.py",
          "tools/audit/check_ruff.py", "tools/audit/check_process_budget.py")
 
@@ -51,14 +51,14 @@ class CheckShTest(unittest.TestCase):
     def test_full_run_passes_with_every_job(self) -> None:
         code, out = self.check()
         self.assertEqual(code, 0, out)
-        for name in ("agent-docs", "tracked-policy", "status", "hooks-path", "unit-tests"):
+        for name in ("agent-docs", "tracked-policy", "process-budget", "hooks-path", "unit-tests"):
             self.assertIn(f"--- {name}\n", out)
         self.assertTrue(out.rstrip().endswith("ALL PASSED"), out)
 
     def test_a_failure_is_listed_and_the_rest_still_run(self) -> None:
         code, out = self.check(STUB_FAIL="check_tracked_policy.py unit")
         self.assertEqual(code, 1)
-        self.assertIn("--- status", out)
+        self.assertIn("--- process-budget", out)
         self.assertIn("FAILED: tracked-policy unit-tests", out)
         self.assertNotIn("ALL PASSED", out)
 

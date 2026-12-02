@@ -10,7 +10,6 @@
       "Bash(make friction *)",
       "Bash(git check-ignore *)",
       "Bash(python3 tools/agent/orient.py --short)",
-      "Bash(python3 tools/agent/status.py --check)",
       "Bash(python3 tools/audit/check_process_budget.py)"
     ]
   },

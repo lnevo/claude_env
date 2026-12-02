@@ -1,5 +1,5 @@
-"""check_process_budget: the caps fall 10 percent each full quarter, and no kind of process file grows against the
-base (one in, one out)."""
+"""check_process_budget: the description cap is fixed, the process-lines cap falls 10 percent each full quarter, and
+no kind of process file but skills grows against the base (one in, one out)."""
 from __future__ import annotations
 
 import contextlib
@@ -56,25 +56,30 @@ class CapTest(unittest.TestCase):
             B.cap_on(100, START, D(2026, 11, 27))
 
     def test_over_the_cap_fails_with_the_numbers_and_the_next_cut(self) -> None:
-        base = B.Baseline(START, {"skill-words": 1000, "process-lines": 500})
-        fails, oks = B.cap_lines({"skill-words": 901, "process-lines": 400}, base, D(2027, 3, 1))
-        self.assertEqual(fails, ["skill-words: 901, over the cap 900 (1000 on 2026-11-28, cut 1 time(s)); the next "
-                                 "cut, to 810, lands on 2027-05-28; trim or retire to get under it"])
-        self.assertEqual(oks, ["process-lines: 400, 50 under the cap 450 (500 on 2026-11-28, cut 1 time(s)); the next "
+        base = B.Baseline(START, {"description-words": 1000, "process-lines": 500})
+        fails, oks = B.cap_lines({"description-words": 901, "process-lines": 400}, base, D(2027, 3, 1))
+        self.assertEqual(fails, [])
+        self.assertEqual(oks, ["description-words: 901, 99 under the cap 1000 (fixed)",
+                               "process-lines: 400, 50 under the cap 450 (500 on 2026-11-28, cut 1 time(s)); the next "
                                "cut, to 405, lands on 2027-05-28"])
+        fails, _ = B.cap_lines({"description-words": 1001, "process-lines": 451}, base, D(2027, 3, 1))
+        self.assertEqual(fails, ["description-words: 1001, over the cap 1000 (fixed); trim or retire to get under it",
+                                 "process-lines: 451, over the cap 450 (500 on 2026-11-28, cut 1 time(s)); the next "
+                                 "cut, to 405, lands on 2027-05-28; trim or retire to get under it"])
 
 
 class BaselineTest(unittest.TestCase):
     def test_round_trip(self) -> None:
-        base = B.Baseline(START, {"skill-words": 3, "process-lines": 4})
+        base = B.Baseline(START, {"description-words": 3, "process-lines": 4})
         self.assertEqual(B.parse_baseline(json.loads(B.baseline_text(base)), "x"), base)
 
     def test_bad_baselines_name_the_problem(self) -> None:
         cases = [([], "exactly the keys"), ({"start": "2026-11-28"}, "exactly the keys"),
                  ({"start": "28/11/2026", "counts": {}}, "YYYY-MM-DD"),
-                 ({"start": "2026-11-28", "counts": {"skill-words": 1}}, "exactly skill-words"),
-                 ({"start": "2026-11-28", "counts": {"skill-words": 1, "process-lines": 0}}, "above 0"),
-                 ({"start": "2026-11-28", "counts": {"skill-words": True, "process-lines": 2}}, "whole number")]
+                 ({"start": "2026-11-28", "counts": {"description-words": 1}}, "exactly description-words"),
+                 ({"start": "2026-11-28", "counts": {"skill-words": 1, "process-lines": 1}}, "exactly description-words"),
+                 ({"start": "2026-11-28", "counts": {"description-words": 1, "process-lines": 0}}, "above 0"),
+                 ({"start": "2026-11-28", "counts": {"description-words": True, "process-lines": 2}}, "whole number")]
         for data, message in cases:
             with self.subTest(data=data), self.assertRaisesRegex(B.BudgetError, message):
                 B.parse_baseline(data, "x")
@@ -89,8 +94,10 @@ class BaselineTest(unittest.TestCase):
 
 
 class CountTest(unittest.TestCase):
-    def test_totals_count_skill_words_and_process_lines_without_tests(self) -> None:
-        files = {".claude/skills/a/SKILL.md": "one two\nthree\n", ".claude/skills/a/ref.md": "four",
+    def test_totals_count_description_words_and_process_lines_without_tests(self) -> None:
+        files = {".claude/skills/a/SKILL.md": "---\nname: a\ndescription: one two\n  three\n---\nbody not counted\n",
+                 ".claude/agents/b.md": "---\ndescription: >\n  four\n---\n", ".claude/skills/a/ref.md": "not counted",
+                 "tools/x/.claude/skills/c/SKILL.md": "---\ndescription: loads with its folder\n---\n",
                  ".claude/skills/a/page.html": "not counted at all",
                  "tools/ci/x.py": "a\nb\n", "tools/agent/y.py": "c", ".claude/hooks/z.py": "d\n\x0ce\n",
                  "tools/audit/tests/test_x.py": "t\nt\nt\n", "tools/audit/test_classes.py": "u\n",
@@ -101,7 +108,18 @@ class CountTest(unittest.TestCase):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text, encoding="utf-8")
             got = B.totals(root, [*files, "tools/agent/deleted.py"])
-        self.assertEqual(got, {"skill-words": 4, "process-lines": 6})
+        self.assertEqual(got, {"description-words": 4, "process-lines": 6})
+
+    def test_a_block_description_counts_across_blank_lines_and_not_its_header(self) -> None:
+        cases = {"---\ndescription: >\n  a b\n\n  c d\nname: x\n---\nbody words\n": 4,
+                 "---\ndescription: |+\n  a\n\n\n  b\n---\n": 2, "---\ndescription: >2-\n  a b c\n---\n": 3,
+                 "---\ndescription: >\n  a\n\nname: x\nmore: y z\n---\n": 1}
+        for text, words in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(B.description_words(text), words)
+
+    def test_no_frontmatter_or_no_description_counts_nothing(self) -> None:
+        self.assertEqual([B.description_words(t) for t in ("description: x y\n", "---\nname: a\n---\n")], [0, 0])
 
     def test_line_count_matches_wc(self) -> None:
         self.assertEqual([B.line_count(t) for t in ("", "a", "a\n", "a\nb", "a\x0cb\n")], [0, 1, 1, 2, 1])
@@ -110,7 +128,7 @@ class CountTest(unittest.TestCase):
         got = B.kind_files([".claude/skills/a/SKILL.md", ".claude/skills/a/ref.md", ".claude/skills/a/b/SKILL.md",
                             ".claude/hooks/guard.py", ".claude/agents/a.md", "wiki/decisions/ADR-001-x.md",
                             "wiki/decisions/ADR-000-template.md", "wiki/decisions/README.md"])
-        self.assertEqual(got, {"skills": {".claude/skills/a/SKILL.md"}, "agents": {".claude/agents/a.md"},
+        self.assertEqual(got, {"agents": {".claude/agents/a.md"},
                                "ADRs": {"wiki/decisions/ADR-001-x.md"}})
 
     def test_hooks_are_the_scripts_hook_commands_run(self) -> None:
@@ -147,7 +165,7 @@ class OneInOneOutTest(unittest.TestCase):
                                "of the same kind in this PR"])
 
     def test_one_in_one_out_and_falls_pass(self) -> None:
-        self.assertEqual(B.one_in_one_out(kinds(skills={"n"}, hooks=set()), kinds(skills={"o"}, hooks={"h"}), "b"), [])
+        self.assertEqual(B.one_in_one_out(kinds(agents={"n"}, hooks=set()), kinds(agents={"o"}, hooks={"h"}), "b"), [])
 
 
 class RepoTest(unittest.TestCase):
@@ -161,7 +179,7 @@ class RepoTest(unittest.TestCase):
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "test")
         self.write(B.CHECKS_REL, CHECK_SH.format(STEP.format("a")))
-        self.write(".claude/skills/a/SKILL.md", "w " * 10)
+        self.write(".claude/skills/a/SKILL.md", "---\ndescription: " + "w " * 10 + "\n---\n")
         self.write("tools/agent/x.py", "x = 1\n" * 10)
 
     def git(self, *args: str) -> None:
@@ -181,7 +199,7 @@ class RepoTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "on the base")
 
     def baseline(self, words: int = 10, lines: int = 10) -> None:
-        self.write(B.BASELINE_REL, B.baseline_text(B.Baseline(START, {"skill-words": words, "process-lines": lines})))
+        self.write(B.BASELINE_REL, B.baseline_text(B.Baseline(START, {"description-words": words, "process-lines": lines})))
 
     def run_main(self, *argv: str, today: dt.date = START, ci: bool = False) -> tuple[int, str]:
         """main() on the fixture repo, as on a laptop unless `ci`: GITHUB_ACTIONS comes from the test, never from the
@@ -201,7 +219,7 @@ class RepoTest(unittest.TestCase):
         code, out = self.run_main("--update")
         self.assertEqual(code, 0, out)
         self.assertEqual(B.read_baseline(self.root / B.BASELINE_REL),
-                         B.Baseline(START, {"skill-words": 10, "process-lines": 10}))
+                         B.Baseline(START, {"description-words": 10, "process-lines": 10}))
         code, out = self.run_main("--update")
         self.assertEqual(code, 1)
         self.assertIn("refused", out)
@@ -216,18 +234,33 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("(the rule starts with it)", out)
 
-    def test_a_new_skill_fails_and_one_retired_with_it_passes(self) -> None:
-        self.baseline()
+    def test_a_new_skill_passes_within_the_description_cap_and_fails_over_it(self) -> None:
+        self.baseline(words=12)
         self.base()
-        self.write(".claude/skills/b/SKILL.md", "")
-        code, out = self.run_main()
-        self.assertEqual(code, 1, out)
-        self.assertIn("FAIL one in, one out: skills 1 -> 2", out)
-        self.assertIn("(new: .claude/skills/b/SKILL.md)", out)
-        self.git("rm", "-q", ".claude/skills/a/SKILL.md")
+        self.write(".claude/skills/b/SKILL.md", "---\ndescription: two words\n---\n")
+        self.write("tools/x/.claude/skills/c/SKILL.md", "---\ndescription: a folder skill is not counted\n---\n")
         code, out = self.run_main()
         self.assertEqual(code, 0, out)
-        self.assertIn("skills 1 -> 1", out)
+        self.assertIn("description-words: 12, 0 under the cap 12 (fixed)", out)
+        self.assertNotIn("skills", out.split("one in, one out:")[-1])
+        self.write(".claude/skills/d/SKILL.md", "---\ndescription: one\n---\n")
+        code, out = self.run_main()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL description-words: 13, over the cap 12 (fixed)", out)
+
+    def test_a_new_named_agent_fails_and_one_retired_with_it_passes(self) -> None:
+        self.write(".claude/agents/a.md", "---\nname: a\n---\n")
+        self.baseline()
+        self.base()
+        self.write(".claude/agents/b.md", "---\nname: b\n---\n")
+        code, out = self.run_main()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL one in, one out: agents 1 -> 2", out)
+        self.assertIn("(new: .claude/agents/b.md)", out)
+        self.git("rm", "-q", ".claude/agents/a.md")
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertIn("agents 1 -> 1", out)
 
     def test_a_helper_a_hook_imports_passes_and_a_registered_hook_fails(self) -> None:
         self.baseline(lines=1000)
@@ -261,9 +294,9 @@ class RepoTest(unittest.TestCase):
         self.base()
         code, out = self.run_main(today=D(2027, 3, 1), ci=True)
         self.assertEqual(code, 1, out)
-        self.assertIn("FAIL skill-words: 10, over the cap 9", out)
+        self.assertIn("FAIL process-lines: 10, over the cap 9", out)
+        self.assertIn("description-words: 10, 0 under the cap 10 (fixed)", out)
         self.assertIn("lands on 2027-05-28", out)
-        self.write(".claude/skills/a/SKILL.md", "w " * 9)
         self.write("tools/agent/x.py", "x = 1\n" * 3)
         code, out = self.run_main(today=D(2027, 3, 1))
         self.assertEqual(code, 0, out)

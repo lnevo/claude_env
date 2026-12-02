@@ -5,15 +5,15 @@ wiki table cell runs too long.
     python3 tools/audit/check_agent_docs.py      exit 0 when clean, 1 with one FAIL line per problem
 
 Three rules:
-1. Paths. The files agents load first (PATTERNS: every AGENTS.md, everything under .claude/ and .cursor/,
-   wiki/home.md and wiki/AGENTS_GIT.md) may not name a missing path, so a move or a retirement cannot leave them
+1. Paths. The files agents load first (PATTERNS: every AGENTS.md, everything under .claude/ and .cursor/, a
+   folder's own .claude/skills/, wiki/home.md and wiki/AGENTS_GIT.md) may not name a missing path, so a move or a retirement cannot leave them
    stale. A relative Markdown link is read from the linking file's folder and must exist. A backticked token is
    read from the repo root and checked when it looks like a repo path (is_repo_path: it has a "/" and starts at a
    top-level folder git tracks or one of ROOTS); a gitignored path is fine, since a clean clone lacks it.
 2. Size. The root AGENTS.md, which every session loads whole, may not pass MAX_ROOT_LINES lines or MAX_ROOT_WORDS
    words. Detail goes in a skill, /done or the AGENTS.md of the folder it applies to.
 3. Table cells. A table cell in wiki/ or AGENTS.md over MAX_CELL_WORDS words fails, naming file, line and count
-   (wiki/STATUS_LOG.md and wiki/archive/ hold history and are exempt). Long detail goes in a section below the
+   (wiki/archive/ holds history and is exempt). Long detail goes in a section below the
    table, linked from the cell. Code fences and HTML comments are not read; one left open is a problem.
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/audit"))
 from gitfiles import GitError, tracked_files  # noqa: E402
 
-PATTERNS = ("**/AGENTS.md", ".claude/**", ".cursor/**", "wiki/home.md", "wiki/AGENTS_GIT.md")
+PATTERNS = ("**/AGENTS.md", ".claude/**", "**/.claude/skills/**", ".cursor/**", "wiki/home.md", "wiki/AGENTS_GIT.md")
 # Top-level folders a backticked path may start at besides the ones git tracks now (so a path into a folder that
 # is gone is still checked). A project adds its own.
 ROOTS = ("tools", "wiki", "docs", ".claude", ".cursor", ".github", ".githooks")
@@ -43,7 +43,6 @@ MAX_ROOT_LINES = 70
 MAX_ROOT_WORDS = 1000
 MAX_CELL_WORDS = 80
 CELL_GLOBS = ("wiki/**/*.md", "AGENTS.md")
-CELL_EXEMPT_FILES = ("wiki/STATUS_LOG.md",)
 CELL_EXEMPT_DIRS = ("wiki/archive/",)
 FENCE = re.compile(r"^\s*(?P<run>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")   # a backtick fence has no backtick after it
 BR = re.compile(r"<br\s*/?>", re.I)
@@ -284,7 +283,7 @@ def cell_word_counts(rel: str, text: str) -> list[Cell]:
 
 def is_cell_exempt(rel: str) -> bool:
     norm = posixpath.normpath(rel)
-    return norm in CELL_EXEMPT_FILES or norm.startswith(CELL_EXEMPT_DIRS)
+    return norm.startswith(CELL_EXEMPT_DIRS)
 
 
 def long_cells(rel: str, text: str) -> list[str]:

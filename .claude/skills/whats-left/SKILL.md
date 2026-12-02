@@ -13,7 +13,7 @@ Tool memory is not a source. An item with no file or PR behind it is left out.
 
 ## Steps
 
-1. Read `wiki/STATUS.md`. It is built from `wiki/status/` and not committed: run `make status` first if it is missing or older than the folder.
+1. Read the Open work list in `wiki/home.md`.
 2. Read the active pages in `wiki/projects/` (files with `Status: active`). If none carries that line, use "Active projects" in `wiki/home.md`.
 3. Run `gh pr list` for open PRs and `git worktree list` for work in progress.
 4. Read `wiki/not-pending.md` and drop every item it excludes. Do not mention what you dropped.
@@ -30,4 +30,4 @@ When the owner gives a new "never list this" rule, add a row to `wiki/not-pendin
 
 ## Sources
 
-`wiki/status/README.md`, `wiki/not-pending.md`, `tools/agent/status.py`.
+`wiki/home.md` (Open work), `wiki/not-pending.md`.

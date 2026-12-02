@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sweep merged agent worktrees at session start and after `gh pr merge`; at session start, orient and status too.
+"""Sweep merged agent worktrees at session start and after `gh pr merge`; at session start, orient and the progress prune too.
 
 Wire it as a SessionStart hook and as a PostToolUse hook on Bash (timeout 60 s in .claude/settings.json).
 
@@ -8,9 +8,8 @@ Wire it as a SessionStart hook and as a PostToolUse hook on Bash (timeout 60 s i
 - Both: runs `tools/agent/worktrees.py sweep --keep <cwd> --keep <project> --budget BUDGET` under TIMEOUT, so a
   long backlog waits for the next sweep instead of being cut off mid-delete. The session context gets one summary
   line; the full lines go to LOG (gitignored), which the summary names.
-- SessionStart: beside the sweep, starts `tools/agent/orient.py --short` (local git and files only, no network),
-  `tools/agent/status.py --quiet` (builds the gitignored wiki/STATUS.md) and `tools/agent/progress_prune.py`
-  (archives done lanes' progress files). Orient's lines come first in the context.
+- SessionStart: beside the sweep, starts `tools/agent/orient.py --short` (local git and files only, no network)
+  and `tools/agent/progress_prune.py` (archives done lanes' progress files). Orient's lines come first in the context.
 
 It reads command text, which is easy to get around; it is a convenience, not a guard. It never blocks: any
 failure is one line in the context, and the hook always exits 0.
@@ -29,11 +28,10 @@ from pathlib import Path
 
 TIMEOUT = 45  # seconds for the whole sweep, under the hook's 60 s
 BUDGET = TIMEOUT - 25  # no removal starts after this many seconds of removing
-SIDE_TIMEOUT = 10  # orient and status, each; they run beside the sweep
+SIDE_TIMEOUT = 10  # orient; it runs beside the sweep
 PRUNE_TIMEOUT = 25  # the progress prune makes one GitHub call
 SWEEP = "tools/agent/worktrees.py"
 ORIENT = "tools/agent/orient.py"
-STATUS = "tools/agent/status.py"
 PRUNE = "tools/agent/progress_prune.py"
 LOG = ".claude/logs/worktree-sweep.log"
 SEPARATORS = ";&|()<>\n"
@@ -150,8 +148,6 @@ def run(data: dict) -> list[str]:
     project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
     session = event == "SessionStart"
     orient = start(project, ORIENT, ["--short"], cwd, "Orient", SIDE_TIMEOUT) if session else None
-    status = start(cwd if (Path(cwd) / STATUS).is_file() else project, STATUS, ["--quiet"], cwd, "Status",
-                   SIDE_TIMEOUT) if session else None
     prune = start(project, PRUNE, [], project, "Progress prune", PRUNE_TIMEOUT) if session else None
     sweep = start(project, SWEEP, ["sweep", "--keep", cwd, "--keep", project, "--budget", str(BUDGET)], project,
                   "Worktree sweep", TIMEOUT)
@@ -161,9 +157,6 @@ def run(data: dict) -> list[str]:
         lines, problem = orient.result()
         context += ["Who works on what (make orient for PRs):", *lines] if lines and not problem else []
         problems += [f"{problem}; run make orient"] if problem else []
-    if status is not None:
-        lines, problem = status.result()
-        problems += [f"wiki/STATUS.md: {'; '.join(lines[-3:]) or problem}; run make status"] if problem else []
     swept, pruned = [], []
     if sweep is not None:
         lines, problem = sweep.result()
