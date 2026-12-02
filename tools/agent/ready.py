@@ -24,7 +24,8 @@ branch. Each step stops the run with one message when it fails, and the same com
 5. Commit the regenerated outputs that changed, by name; push HEAD to the branch's own name on origin (-u, never
    forced, never main).
 6. The gate line. With REMOTE=1 and a `remote:` target in the Makefile, `make remote CMD=./tools/check.sh` runs,
-   its whole output saved under LOG_DIR, and must end ALL PASSED; the PR then opens ready for review. Without it,
+   its whole output saved under LOG_DIR, and must end ALL PASSED; the PR then opens ready for review. Its end is a
+   `remote` event on the status portal (tools/agent/events.py), with the branch and exit code. Without it,
    GitHub's required check is the gate and the PR opens as a draft, which `make land` marks ready once the check
    passed.
 7. Open the PR with TITLE (default: MSG's first line) and BODY or BODY_FILE plus the attribution footer. When the
@@ -56,6 +57,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from events import record as record_event  # noqa: E402
 from ready_rules import (NO_CHANGE, Attribution, ReadyError, file_problem,  # noqa: E402,F401
                          git, git_paths, lines, read_attribution, read_text_file, run)
 
@@ -153,6 +155,7 @@ def say_line(text: str) -> None:
 class Tools:
     """The parts the tests replace: GitHub, the remote run, the steps and where logs go."""
     remote: Callable[[Path, Path], int] = default_remote
+    event: Callable[..., None] = record_event
     gh_run: GhRun = default_gh
     regenerate: Sequence[Step] = REGENERATE
     checks: Sequence[Step] = CHECKS
@@ -303,6 +306,7 @@ def remote_run(repo: Path, tools: Tools, branch: str, head: str) -> Path:
     log = tools.log_dir / f"{branch.replace('/', '-')}-{head[:12]}.log"
     tools.say(f"{time.strftime('%H:%M')} {shlex.join(REMOTE_CMD)} (log: {log})")
     code = tools.remote(repo, log)
+    tools.event("remote", f"remote check exit {code}", branch=branch, exit=code)
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     if code != 0 or PASS_LINE not in (line.strip() for line in text.splitlines()):
         raise ReadyError(f"the remote run did not end {PASS_LINE} (exit {code}); log: {log}")

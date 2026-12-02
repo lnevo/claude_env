@@ -4,13 +4,15 @@
 Every session works in its own worktree, never in the main checkout, so two sessions cannot switch a branch under
 each other. The main checkout stays on main.
 
-  worktrees.py new <topic> [--agent claude]   make .claude/worktrees/<topic> on agent/<agent>/<topic> from origin/main
+  worktrees.py new <topic> [--agent claude] [--project P --lane L]   make .claude/worktrees/<topic> on
+                                              agent/<agent>/<topic> from origin/main, and log a `worktree` event
   worktrees.py sweep [--dry-run] [--keep DIR] [--budget S]   remove merged worktrees
 
 `new` sets core.hooksPath (HOOKS_PATH) and the git merge drivers (MERGE_DRIVERS), checks out the submodules the
 checks need (CHECK_SUBMODULES; a fetch failure is reported and the worktree is still made), links the gitignored
 mirrors (MIRRORS) from the main checkout and lists them in info/exclude. The three
-tuples are empty in the template; a project fills them in.
+tuples are empty in the template; a project fills them in. Its `worktree` event (tools/agent/events.py) ties the
+branch, and so its PRs, to a wiki/projects page and a lane on the status portal.
 
 `sweep` removes a worktree and its local branch only when all of these hold:
 - GitHub shows a merged PR for its branch whose head is the worktree's commit or a descendant of it (one call for
@@ -348,12 +350,20 @@ def new(topic: str, agent: str = "claude", repo: str | Path | None = None) -> tu
     return path, warnings + setup(path, main)
 
 
+def record_new(topic: str, branch: str, project: str = "", lane: str = "") -> None:
+    """The `worktree` event for the status portal: it maps the branch to its project and lane."""
+    import events
+    events.record("worktree", f"worktree {topic}", branch=branch, topic=topic, project=project, lane=lane)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_new = sub.add_parser("new", help="make a worktree for a task")
     p_new.add_argument("topic")
     p_new.add_argument("--agent", default="claude")
+    p_new.add_argument("--project", default="", help="the wiki/projects page (no .md) this lane belongs to")
+    p_new.add_argument("--lane", default="", help="the lane id shown on the status portal")
     p_sweep = sub.add_parser("sweep", help="remove worktrees whose PR is merged")
     p_sweep.add_argument("--dry-run", action="store_true")
     p_sweep.add_argument("--budget", type=float, help="seconds of removing after which no removal starts")
@@ -362,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "new":
             path, warnings = new(args.topic, args.agent)
+            record_new(args.topic, f"agent/{args.agent}/{args.topic}", args.project, args.lane)
             for w in warnings:
                 print(f"warning: {w}", file=sys.stderr)
             print(path)

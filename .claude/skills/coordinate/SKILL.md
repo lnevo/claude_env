@@ -31,7 +31,7 @@ On "go", run the plan's independent items as parallel agents without being asked
 
 ## While they run
 
-Set each brief's interval by the job's expected length: under about 10 minutes, start and end lines only; 10 to 30 minutes, a line at least every 3 minutes; longer, every 5. The main session keeps the same cadence in its own reports, and logs before and after each long command with its expected duration. Watch the progress folder (Monitor recipe in `handoff-notes.md`) and copy new lines to the dashboard ([`dashboard`](../dashboard/SKILL.md) skill). Tell the owner only blockers, decisions and merges. Never report a pending agent's result before it arrives.
+Set each brief's interval by the job's expected length: under about 10 minutes, start and end lines only; 10 to 30 minutes, a line at least every 3 minutes; longer, every 5. The main session keeps the same cadence in its own reports, and logs before and after each long command with its expected duration. Watch the progress folder (Monitor recipe in `handoff-notes.md`) and put ETAs and blockers on the portal with `make note` ([`dashboard`](../dashboard/SKILL.md) skill). Tell the owner only blockers, decisions and merges. Never report a pending agent's result before it arrives.
 
 ## Files other sessions own
 

@@ -30,6 +30,8 @@ Exit 0 when the PR merged and main's run passed, 1 when it stopped before the me
 call, 4 (MAIN_RED_EXIT) when it merged and main's run ended red, 5 (UNWATCHED_EXIT) when it merged but main's run
 could not be watched to the end. Every gh call goes through Lander.gh, which the tests replace.
 
+The end is also a status portal event (tools/agent/events.py): `merge` with its commit, else `land` with its exit.
+
 Config: $LAND_CHECK names the required check (default "check"), $LAND_WORKFLOW the workflow file (default
 "check.yml"); the queue and log folders are land_queue.py's."""
 from __future__ import annotations
@@ -419,6 +421,16 @@ def end_reason(out: Sequence[str], code: int) -> str:
     return stop or (out[-1] if out else "no output")
 
 
+def status_event(pr: int, code: int, reason: str) -> None:
+    """The land job's end in the status portal's event log: `merge` with its commit, else `land` with its exit."""
+    import events
+    words = reason.split()
+    if len(words) > 1 and words[0] == "merged":     # merged, whether main then went green or red
+        events.record("merge", reason, pr=pr, commit=words[1].rstrip(","))
+    else:
+        events.record("land", reason, pr=pr, exit=code)
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="land.py", description="Merge one PR through the queue: open, main not red, "
                                  "check passed on the head, its turn, merge with --match-head-commit, watch main.")
@@ -481,7 +493,9 @@ def main(argv: list[str] | None = None) -> int:
             write_result(a.pr, lander.ticket_number, code)
         except OSError as e:
             print(f"result not written for make land-wait: {e}")
-    lander.event(a.pr, code, end_reason(lander.out, code))
+    reason = end_reason(lander.out, code)
+    lander.event(a.pr, code, reason)
+    status_event(a.pr, code, reason)
     print(f"land of #{a.pr} ended with exit {code}")
     return code
 

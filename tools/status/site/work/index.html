@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<title>Projects</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../shared/portal.css">
+<link rel="stylesheet" href="work.css">
+<style>
+/* The overview: two tabs, Projects first; each project's detail is on its own page (project.html).
+   Projects: tiles, the last 5 runs, host load, one row per project. Activity: PRs, deploys, hook blocks, milestones,
+   events. Both draw from data/work.json. */
+nav.tabs{display:flex;gap:4px;flex-wrap:wrap}
+nav.tabs a{font-family:var(--f-head);font-weight:600;font-size:1rem;text-decoration:none;color:var(--mute);padding:6px 14px;border:1px solid var(--line);border-radius:4px}
+nav.tabs a[aria-current="page"]{color:var(--fg);border-color:var(--accent)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px 16px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}
+.prow:first-child{border-top:0}
+.prow a.t{font-weight:600;color:var(--fg);text-decoration:none} .prow a.t:hover{text-decoration:underline}
+.prow .m{font-family:var(--f-mono);font-size:.82rem;color:var(--mute);white-space:nowrap}
+@media (max-width:620px){.prow{grid-template-columns:1fr auto}.prow .m.x{display:none}}
+</style>
+
+<div class="wrap">
+  <nav class="portal" aria-label="Portal" id="portal"></nav>
+
+  <header class="top">
+    <div>
+      <div class="eyebrow"><span id="slug"></span>built from logs, not typed</div>
+      <h1>Projects</h1>
+      <p id="fresh">Loading…</p>
+    </div>
+    <nav class="tabs" aria-label="Views">
+      <a href="#runs" data-view="runs">Projects</a><a href="#activity" data-view="activity">Activity</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="view" id="v-runs">
+      <section aria-label="Now"><div class="tiles" id="tiles"></div></section>
+      <section class="panel">
+        <div class="head"><h2>Last 5 runs</h2><span class="note">Click one for its page.</span></div>
+        <div class="key" id="runkey"></div>
+        <div class="tl" id="gantt"></div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Host load</h2><span class="note">Last 24 hours; load is % of cores.</span></div>
+        <div class="charts" id="loadcharts"></div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Projects</h2><span class="note">Running, then finished in the last 3 days. Open one for its timeline and updates.</span></div>
+        <div id="plist"></div>
+        <button type="button" class="more" id="pmore" hidden>All projects</button>
+      </section>
+    </div>
+
+
+    <div class="view" id="v-activity" hidden>
+      <div class="grid2">
+        <section class="panel">
+          <div class="head"><h2>Pull requests</h2><span class="note" id="prnote"></span></div>
+          <div class="tablewrap"><table id="prtable"></table></div>
+        </section>
+        <section class="panel">
+          <div class="head"><h2>Deploys</h2><span class="note">Newest first.</span></div>
+          <div class="tablewrap"><table id="deptable"></table></div>
+          <div id="blockwrap" hidden><h3 style="margin-top:14px">Hook blocks, last 24 hours</h3><ul class="feed" id="blocklist"></ul></div>
+        </section>
+      </div>
+      <section class="panel">
+        <div class="head"><h2>Milestones</h2><span class="note">Runs started and ended, merges per run and day; newest first.</span></div>
+        <div class="mlog" id="mlog"></div>
+        <button type="button" class="more" id="more" hidden>Show 5 more days</button>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Events</h2><span class="note">What the tools logged, merges aside; newest first.</span></div>
+        <ul class="feed" id="feed"></ul>
+        <button type="button" class="more" id="emore" hidden>Show more</button>
+      </section>
+    </div>
+  </main>
+
+  <footer>Data from the event log (<span class="mono">tools/agent/events.py</span>), GitHub and <span class="mono">wiki/projects/</span>; built by <span class="mono">tools/status/build.py</span>. Read-only.</footer>
+</div>
+
+<script src="../shared/portal.js"></script>
+<script src="projects.js"></script>
+<script>
+const {$,esc,short,hm,ms,when,dayLabel}=Portal;
+const {prLink,pill,dur,exitCls,runSummary,projectLink}=Work;
+const SCHEMA=1;  // the work.json schema this page reads (tools/status/work.py)
+const RUNS_SHOWN=5, PROJECTS_SHOWN=5, RECENT_DAYS=3, FEED_SHOWN=10, MERGED_SHOWN=5;
+const S={work:null};
+const ago=m=>m<60?`${Math.round(m)} min`:m<48*60?`${Math.round(m/60)} h`:`${Math.round(m/1440)} d`;
+
+// ---- tabs ----
+function route(){
+  const v=location.hash.slice(1)||'runs', view=v==='activity'?'activity':'runs';
+  document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='v-'+view);
+  document.querySelectorAll('nav.tabs a').forEach(a=>a.setAttribute('aria-current',a.dataset.view===view?'page':'false'));
+}
+window.addEventListener('hashchange',route);
+
+// ---- Runs tab ----
+function tiles(D){
+  const run=D.projects.filter(p=>p.status==='running'), lanes=run.flatMap(p=>p.lanes), blocked=lanes.filter(l=>l.status==='blocked');
+  const s=D.samples[D.samples.length-1]||{}, deps=D.deploys, last=deps[0];
+  const T=[
+    {k:'Running',v:run.length,u:'projects',sub:`${lanes.length} lanes${blocked.length?` · ${blocked.length} blocked: ${blocked.map(l=>esc(l.id)).join(', ')}`:''}`,cls:blocked.length?'warn':''},
+    {k:'Open PRs',v:D.open_prs.length,u:'',sub:D.open_prs.slice(0,3).map(p=>'#'+p.number).join(' · ')||'none',cls:''},
+    {k:'Merged today',v:D.merged_today,u:'PRs',sub:`${D.merged.length} in 14 days`,cls:''},
+    {k:'Last deploy',v:last?ago((ms(D.built)-ms(last.at))/60000):'—',u:last?'ago':'',sub:last?`${esc(last.host)} · ${+last.exit===0?'ok':'exit '+esc(last.exit)}`:'No deploys logged yet',cls:last?(+last.exit===0?'good':'bad'):''},
+    {k:'Claude now',v:s.sessions??'—',u:'sessions',sub:`${s.subagents??'—'} subagents · load ${s.load1!=null&&s.cpus?Math.round(100*s.load1/s.cpus)+'%':'—'}`,cls:''},
+  ];
+  $('#tiles').innerHTML=T.map(t=>`<div class="tile ${t.cls}"><span class="eyebrow">${t.k}</span><div class="v mono">${esc(t.v)}<small>${esc(t.u)}</small></div><span class="sub">${t.sub}</span></div>`).join('');
+}
+function allRuns(){
+  const built=S.work?.built||new Date().toISOString();
+  return (S.work?.projects||[]).filter(p=>p.timeline.length).map(p=>({...p,...runSummary(p,built),href:projectLink(p)})).sort((x,y)=>ms(x.a)-ms(y.a));
+}
+function gantt(){
+  const R=allRuns().slice(-RUNS_SHOWN); if(!R.length){$('#gantt').innerHTML='<p class="note">No runs yet.</p>';return}
+  const W=1100,rowH=30,pad={l:210,r:20,t:24,b:8};
+  const x0=Math.floor(Math.min(...R.map(r=>ms(r.a)))/3600e3)*3600e3, x1=Math.ceil(Math.max(...R.map(r=>ms(r.z)))/3600e3)*3600e3;
+  const X=t=>pad.l+(t-x0)/Math.max(1,x1-x0)*(W-pad.l-pad.r), H=pad.t+R.length*rowH+pad.b, hrs=(x1-x0)/3600e3, step=hrs>96?24:hrs>36?6:2;
+  let g='';
+  for(let t=x0;t<=x1;t+=3600e3){const d=new Date(t);if(d.getHours()%step)continue;const mid=d.getHours()===0;
+    g+=`<line class="grid" x1="${X(t)}" x2="${X(t)}" y1="${pad.t-6}" y2="${H-pad.b}" ${mid?'':'stroke-dasharray="2 4"'}/><text class="ax" x="${X(t)}" y="12" text-anchor="middle">${mid?`${d.getDate()} ${d.toLocaleString('en-US',{month:'short'})}`:String(d.getHours()).padStart(2,'0')+':00'}</text>`}
+  R.slice().reverse().forEach((r,i)=>{const y=pad.t+i*rowH,a=X(ms(r.a)),b=Math.max(X(ms(r.z)),a+5);
+    const marks=r.timeline.filter(e=>e.kind==='merge'||e.kind==='deploy').map(e=>{const x=X(ms(e.at));
+      return e.kind==='merge'?`<line class="tick" x1="${x}" x2="${x}" y1="${y+7}" y2="${y+rowH-7}"/>`:`<path class="mk deploy" d="M${x},${y+rowH/2-5} L${x+5},${y+rowH/2} L${x},${y+rowH/2+5} L${x-5},${y+rowH/2} Z"/>`}).join('');
+    g+=`<a href="${esc(r.href)}"><g class="hit run"><title>${esc(r.title)} · ${esc(when(r.a.slice(0,16)))} to ${r.status==='running'?'now':esc(hm(r.z))} · ${dur(r.min)} · ${r.done}/${r.lanes} lanes · ${r.merges} merges${r.summary?' · '+esc(r.summary):''}</title>
+      <text class="lbl" x="${pad.l-10}" y="${y+rowH/2+4}" text-anchor="end">${esc(r.title.length>28?r.title.slice(0,27)+'…':r.title)}</text>
+      <rect class="runbar${r.status==='running'?' live':''}" x="${a}" y="${y+6}" width="${b-a}" height="${rowH-12}" rx="4"/>${marks}</g></a>`});
+  $('#gantt').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="The last ${R.length} runs">${g}</svg>`;
+  $('#runkey').innerHTML='<span><i style="background:var(--blue)"></i>finished</span><span><i style="background:var(--accent)"></i>running</span><span>│ merge</span><span>◆ deploy</span>';
+}
+let allProjects=false;
+function projects(D){
+  const recent=ms(D.built)-RECENT_DAYS*864e5;
+  const P=D.projects.map(p=>({...p,...runSummary(p,D.built)}))
+    .filter(p=>allProjects||p.status==='running'||(p.timeline.length&&ms(p.z)>=recent));
+  const shown=allProjects?P:P.slice(0,PROJECTS_SHOWN);
+  $('#plist').innerHTML=shown.map(p=>`<div class="prow"><a class="t" href="${esc(projectLink(p))}">${esc(p.title)}</a>${pill(p.status)}
+    <span class="m">${p.timeline.length?dur(p.min):'—'}</span><span class="m x">${p.lanes?`${p.done}/${p.lanes} lanes`:'no lanes logged'}</span></div>`).join('')||'<p class="note">Nothing running.</p>';
+  $('#pmore').hidden=allProjects||D.projects.length<=shown.length;
+}
+$('#pmore').onclick=()=>{allProjects=true;S.work&&projects(S.work)};
+
+// ---- Timeline tab: short milestones ----
+let days=3;
+function milestones(){
+  const E=[];
+  allRuns().forEach(r=>{
+    if(r.status!=='running') E.push({t:r.z,k:'end',name:r.title,href:r.href,p:`${dur(r.min)} · ${r.done}/${r.lanes} lanes`});
+    else E.push({t:r.a,k:'start',name:r.title,href:r.href,p:'running'});
+    const per={}; r.timeline.filter(e=>e.kind==='merge').forEach(e=>{const d=e.at.slice(0,10);(per[d]??=[]).push(e)});
+    Object.entries(per).forEach(([d,m])=>E.push({t:m[m.length-1].at,k:'merge',name:r.title,href:r.href,p:`${m.length} merge${m.length>1?'s':''}`,tip:m.map(e=>e.text||'').join('\n')}));
+  });
+  const by={}; E.forEach(e=>(by[e.t.slice(0,10)]??=[]).push(e));
+  const all=Object.keys(by).sort().reverse(), D=all.slice(0,days);
+  const KIND={start:'started',end:'ended',merge:'merges'};
+  $('#mlog').innerHTML=D.map(d=>`<div class="mday">${esc(dayLabel(d))}</div><div class="mitems">${by[d].sort((a,b)=>a.t<b.t?1:-1).map(e=>
+    `<div class="ment"${e.tip?` title="${esc(e.tip)}"`:''}><span class="t">${e.t.length>10?esc(hm(e.t)):''}</span><span class="k ${e.k}">${KIND[e.k]}</span><div><a href="${esc(e.href)}">${esc(e.name)}</a><p${e.down?' class="down"':''}>${esc(e.p)}</p></div></div>`).join('')}</div>`).join('');
+  $('#more').hidden=all.length<=days;
+}
+$('#more').onclick=()=>{days+=5;milestones()};
+
+// ---- Activity tab ----
+function load(D){
+  const R=D.samples.map(s=>({t:s.at.slice(0,19),load:s.cpus?Math.round(100*s.load1/s.cpus):null,claude:(s.sessions||0)+(s.subagents||0)}));
+  const x1=ms(D.built), x0=x1-864e5, C=[['load','This machine','% of cores'],['claude','Claude','count']];
+  $('#loadcharts').innerHTML=C.map(([k,t])=>`<div><h3>${t}</h3><div class="chart" id="c-${k}"></div></div>`).join('');
+  C.forEach(([k,t,u])=>Portal.chart($(`#c-${k}`),{rows:R.filter(r=>r[k]!=null),x0,x1,unit:u,kind:'line',label:`${t}, last 24 hours`,empty:'No samples yet.',
+    series:[{key:k,color:'var(--blue)'}],tip:r=>`${esc(when(r.t))} · <b>${r[k]}${u==='count'?'':'%'}</b>`}));
+}
+function prs(D){
+  const REPO=Portal.REPO;
+  $('#prnote').innerHTML=`${D.open_prs.length} open`+(REPO?` · <a href="${REPO}/pulls?q=is%3Apr"${Portal.out(REPO)}>all on GitHub</a>`:'');
+  const rows=[...D.open_prs.map(p=>({...p,state:'open'})),...D.merged.slice(0,MERGED_SHOWN).map(p=>({...p,state:'merged'}))];
+  $('#prtable').innerHTML='<tbody>'+rows.map(p=>`<tr><td class="mono">${prLink(p.number)}</td><td>${pill(p.state==='open'?(p.draft?'draft':'review'):'merged')}</td><td>${esc(p.title)}</td><td class="mono">${esc(short(p.at.slice(0,10)))} ${esc(hm(p.at))}</td></tr>`).join('')+'</tbody>';
+}
+function deploys(D){
+  $('#deptable').innerHTML=D.deploys.length?'<tbody>'+D.deploys.slice(0,FEED_SHOWN).map(d=>
+    `<tr><td class="mono">${esc(short(d.at.slice(0,10)))} ${esc(hm(d.at))}</td><td>${esc(d.host)}</td><td><span class="pill ${exitCls(d.exit)}">${esc(d.exit)}</span></td><td class="mono">${d.commit&&Portal.REPO?`<a href="${Portal.REPO}/commit/${esc(d.commit)}"${Portal.out(Portal.REPO)}>${esc(String(d.commit).slice(0,9))}</a>`:esc(String(d.commit||'').slice(0,9))}</td></tr>`).join('')+'</tbody>'
+    :'<tbody><tr><td class="note">No deploys logged yet.</td></tr></tbody>';
+  $('#blockwrap').hidden=!D.blocks.length;
+  $('#blocklist').innerHTML=D.blocks.slice(0,FEED_SHOWN).map(b=>`<li><span class="t">${esc(hm(b.at))}</span><span class="k">${esc(b.hook)}</span><span>${esc(b.rule)}</span></li>`).join('');
+}
+let feedAll=false;
+function feed(D){
+  const E=D.events.filter(e=>e.kind!=='merge'), shown=feedAll?E:E.slice(0,FEED_SHOWN);
+  $('#feed').innerHTML=shown.map(e=>`<li><span class="t">${esc(short(e.at.slice(0,10)))} ${esc(hm(e.at))}</span><span class="k">${esc(e.kind)}</span><span>${e.project?`<span class="mute">${esc(e.project)}${e.lane?' '+esc(e.lane):''}</span> `:''}${esc(e.text||'')}</span></li>`).join('')||'<li class="note">No events yet.</li>';
+  $('#emore').hidden=feedAll||E.length<=FEED_SHOWN;
+}
+$('#emore').onclick=()=>{feedAll=true;S.work&&feed(S.work)};
+
+// ---- load and draw ----
+const run=(what,f)=>{try{f()}catch(e){console.error(what,e)}};
+function drawWork(){const D=S.work; if(!D) return;
+  Portal.use(D); $('#slug').textContent=D.repo&&D.repo.slug?`${D.repo.slug} · `:'';
+  Portal.freshness($('#fresh'),D.built,'Built');
+  if(!D.github) $('#fresh').insertAdjacentHTML('beforeend',' <b>GitHub was not read this time</b>: PR states may be behind.');
+  run('tiles',()=>tiles(D)); run('projects',()=>projects(D)); run('prs',()=>prs(D)); run('deploys',()=>deploys(D)); run('feed',()=>feed(D)); run('load',()=>load(D));
+}
+function drawRuns(){run('runs',gantt); run('milestones',milestones);}
+Portal.bar($('#portal'),'work');
+route();
+Portal.every(async()=>{const D=await Portal.data('work'); if(D.schema!==SCHEMA) throw new Error(`work.json is schema ${D.schema}, this page reads schema ${SCHEMA}`); S.work=D; drawWork(); drawRuns();},e=>Portal.fail($('#tiles'),'The work data',e));
+</script>

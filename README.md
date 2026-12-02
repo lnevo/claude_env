@@ -14,6 +14,7 @@ A starting repo for projects that agents work on. It brings the working rules, g
 | Ship, land, sync and triage scripts | [`tools/agent/`](tools/agent/) |
 | Every check, run the same way locally and in CI | `tools/check.sh` |
 | CI's per-job table and failure annotations on the run page | [`tools/ci/job_summary.py`](tools/ci/job_summary.py) |
+| The status portal: pages built from the event log, GitHub and the wiki, written locally; publishing optional | [`tools/status/`](tools/status/), `make portal` |
 | Wiki: the Open work list, ADRs, project pages, not-pending | [`wiki/home.md`](wiki/home.md) |
 | Cursor mirror (optional) | [`.cursor/`](.cursor/) |
 
@@ -43,7 +44,7 @@ A starting repo for projects that agents work on. It brings the working rules, g
 
 These pay off in a larger repo. They are not in the template.
 
-- **Report cards:** scored categories (project, code, data, agent experience) with a master page that shows every card and every wave dashboard, rescored at the end of each wave to catch slippage. The `dashboard` skill names where they would plug in.
+- **Report cards:** scored categories (project, code, data, agent experience) with a master page that shows every card and every wave dashboard, rescored at the end of each wave to catch slippage. They would add a tab to the status portal.
 - **Check stamps:** traced stamps that skip check jobs whose inputs did not change.
 - **A step manifest** that drives `tools/check.sh` from one file instead of a script.
 - **A pipeline map** of every reader and writer of each file, with its own merge driver.

@@ -29,7 +29,9 @@ class ReadyCase(unittest.TestCase):
         self.origin, self.main, self.tree = make_repos(self.tmp)
         self.gh = install_fake_gh(self.tmp)
         self.lines: list[str] = []
-        self.tools = R.Tools(regenerate=(), checks=(), log_dir=self.tmp / "logs", say=self.lines.append)
+        self.events: list[tuple[str, str, dict[str, object]]] = []
+        self.tools = R.Tools(regenerate=(), checks=(), log_dir=self.tmp / "logs", say=self.lines.append,
+                             event=lambda kind, text, **f: self.events.append((kind, text, f)))
 
     def tearDown(self) -> None:
         self.env.stop()
@@ -164,6 +166,9 @@ class ReadyCase(unittest.TestCase):
         shipped = self.ship("a.txt Makefile", remote=True)
         self.assertFalse(shipped.draft)
         self.assertIsNotNone(shipped.log)
+        ((kind, _, fields),) = self.events
+        self.assertEqual((kind, fields["exit"]), ("remote", 0))
+        self.assertTrue(str(fields["branch"]).startswith("agent/"))
 
     def test_gh_allowlist(self) -> None:
         with self.assertRaisesRegex(R.ReadyError, "does not run gh pr merge"):
