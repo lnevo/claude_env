@@ -6,8 +6,10 @@ with a fake gh first on PATH (e5_helpers), so nothing reaches GitHub; pushes go 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -169,6 +171,53 @@ class ReadyCase(unittest.TestCase):
         ((kind, _, fields),) = self.events
         self.assertEqual((kind, fields["exit"]), ("remote", 0))
         self.assertTrue(str(fields["branch"]).startswith("agent/"))
+
+    def test_a_failed_remote_run_names_its_failed_jobs_and_log(self) -> None:
+        write(self.tree / "Makefile", "remote:\n\t@echo hi\n")
+        write(self.tree / "a.txt", "a2\n")
+
+        def remote(repo: Path, log: Path) -> int:
+            log.write_text("--- unit-tests\nboom\nFAILED: unit-tests ruff\n")
+            return 1
+
+        self.tools.remote = remote
+        with self.assertRaises(R.ReadyError) as got:
+            self.ship("a.txt Makefile", remote=True)
+        last = str(got.exception).splitlines()[-1]
+        self.assertRegex(last, r"failed: unit-tests ruff; log: .*\.log$")
+        self.assertIsNone(gh_state(self.gh).get("pr"))
+
+    def test_extra_stage_unset_is_skipped_with_a_line(self) -> None:
+        write(self.tree / "a.txt", "a2\n")
+        self.ship("a.txt")
+        self.assertIn("extra stage: skipped, READY_EXTRA is not set in the Makefile", self.lines)
+
+    def test_extra_stage_runs_before_the_push_and_shows_its_last_line(self) -> None:
+        self.tools.extra = "echo one; echo 'two passed'"
+        write(self.tree / "a.txt", "a2\n")
+        self.ship("a.txt")
+        self.assertIn("extra stage: passed: two passed", self.lines)
+
+    def test_a_failed_extra_stage_stops_before_the_push_with_its_output(self) -> None:
+        self.tools.extra = "echo 'data test FAILED'; exit 3"
+        write(self.tree / "a.txt", "a2\n")
+        with self.assertRaisesRegex(R.ReadyError, r"extra stage failed \(3\)(.|\n)*data test FAILED"):
+            self.ship("a.txt")
+        self.assertRaises(Exception, sh, "git", "rev-parse", "agent/claude/topic", cwd=self.origin)
+
+    def test_an_extra_stage_past_its_timeout_fails(self) -> None:
+        self.tools.extra, self.tools.extra_timeout = "echo started; sleep 30", 0.5
+        write(self.tree / "a.txt", "a2\n")
+        began = time.monotonic()
+        with self.assertRaisesRegex(R.ReadyError, "extra stage timed out after 0.5 s(.|\\n)*started"):
+            self.ship("a.txt")
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertRaises(Exception, sh, "git", "rev-parse", "agent/claude/topic", cwd=self.origin)
+
+    def test_make_passes_ready_extra(self) -> None:
+        out = subprocess.run(["make", "-n", "ready", "FILES=a", "MSG=x", "READY_EXTRA=echo 'hi'"], cwd=ROOT,
+                             capture_output=True, text=True)
+        self.assertIn("--extra 'echo '\"'\"'hi'\"'\"''", out.stdout)
 
     def test_gh_allowlist(self) -> None:
         with self.assertRaisesRegex(R.ReadyError, "does not run gh pr merge"):

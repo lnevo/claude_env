@@ -120,6 +120,27 @@ class OrientRepoTest(unittest.TestCase):
         self.assertIn("Claim problems (1):", report)
         self.assertIn("other.md:4 in .claude/worktrees/billing: malformed Claimed line", report)
 
+    def test_drop_stale_removes_uncommitted_lines_and_names_committed_ones(self) -> None:
+        gone = "Claimed: agent/claude/gone, /nowhere/gone, since 2026-11-01 10:00"
+        live = f"Claimed: agent/claude/billing, {self.wt}, since 2026-11-01 10:00"
+        Path(self.wt, "wiki/projects/billing.md").write_text(PAGE.format(extra=f"{gone}\n{live}"))
+        Path(self.main, "wiki/projects/billing.md").write_text(PAGE.format(extra=gone))
+        done = self.cli("drop-stale")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"removed the stale claim line '{gone}' from {self.wt}/wiki/projects/billing.md", done.stdout)
+        self.assertIn(f"action: remove the stale claim line '{gone}' from {self.main}/", done.stdout)
+        self.assertEqual(Path(self.wt, "wiki/projects/billing.md").read_text(), PAGE.format(extra=live))
+        self.assertIn(gone, Path(self.main, "wiki/projects/billing.md").read_text())
+        self.assertEqual(self.cli("drop-stale").stdout.count("removed"), 0)
+
+    def test_drop_stale_keeps_a_committed_line(self) -> None:
+        gone = "Claimed: agent/claude/gone, /nowhere/gone, since 2026-11-01 10:00"
+        Path(self.wt, "wiki/projects/billing.md").write_text(PAGE.format(extra=gone))
+        sh("git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qam", "claim", cwd=self.wt)
+        done = self.cli("drop-stale")
+        self.assertIn("action: remove the stale claim line", done.stdout)
+        self.assertIn(gone, Path(self.wt, "wiki/projects/billing.md").read_text())
+
     def test_coordinator_line_and_warnings(self) -> None:
         lines = O.report(True, self.wt)
         self.assertIn(O.QUEUE_NOBODY, lines)

@@ -107,5 +107,16 @@ class TriageCase(unittest.TestCase):
         self.assertEqual(T.count_claude(ps, 11), 2)
 
 
+class CapDefaults(unittest.TestCase):
+    def test_defaults_follow_the_session_cap(self) -> None:
+        # the starting session is left out of the count, so a cap of 3 sessions waits at 2 others plus verifiers
+        self.assertEqual(T.cap_defaults(3), (2, 2))
+        self.assertEqual(T.cap_defaults(T.SESSION_CAP), (min(T.MAX_JOBS, T.SESSION_CAP - 1), T.SESSION_CAP - 1))
+        self.assertEqual(T.cap_defaults(1), (1, 1))
+        for sessions in range(1, 12):
+            jobs, waits_below = T.cap_defaults(sessions)
+            self.assertLessEqual(jobs, waits_below)
+
+
 if __name__ == "__main__":
     unittest.main()

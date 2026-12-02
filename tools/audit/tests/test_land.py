@@ -207,6 +207,51 @@ class LandCase(unittest.TestCase):
         self.assertEqual(len(list(self.queue.glob("*.json"))), 1)
         self.assertTrue((log_dir / "7-t1.log").exists())
 
+    def test_housekeeping_runs_only_after_a_merge_with_main_watched_green(self) -> None:
+        got: list[str] = []
+
+        def tidy(branch: str) -> list[str]:
+            got.append(branch)
+            return ["removed the worktree"]
+
+        lander = self.lander()
+        lander.housekeeping = tidy
+        self.assertEqual(lander.land(7), 0)
+        lander.after_merge()
+        self.assertEqual(got, ["agent/claude/x"])
+        self.assertIn("removed the worktree", lander.out)
+        for setup, watch in ((lambda: setattr(self.gh, "push_conclusion", "failure"), True), (lambda: None, False)):
+            setup()
+            other = self.lander()
+            other.housekeeping = tidy
+            other.land(8, watch_main=watch)
+            self.assertFalse(other.main_green)
+            other.after_merge()
+        self.assertEqual(got, ["agent/claude/x"], "main red or unwatched: no housekeeping")
+
+    def test_a_failed_housekeeping_is_a_line(self) -> None:
+        lander = self.lander()
+        lander.housekeeping = lambda branch: 1 / 0
+        self.assertEqual(lander.land(7), 0)
+        lander.after_merge()
+        self.assertIn("housekeeping not run (ZeroDivisionError", lander.out[-1])
+
+    def test_run_housekeeping_passes_the_branch_and_reports_each_step(self) -> None:
+        root = Path(self._tmp.name) / "repo"
+        for script in ("tools/agent/worktrees.py", "tools/agent/orient.py"):
+            (root / script).parent.mkdir(parents=True, exist_ok=True)
+            (root / script).write_text("import sys\nprint(' '.join(sys.argv[1:]))\nsys.exit(len(sys.argv) - 2)\n")
+        lines = L.run_housekeeping("agent/claude/x", root)
+        self.assertEqual(lines, ["housekeeping after the merge of agent/claude/x:", "  sweep --landed agent/claude/x",
+                                 "  worktrees.py exited 2", "  drop-stale"])
+
+    def test_events_log_lines_carry_the_date(self) -> None:
+        lander = self.lander()
+        lander.log_dir = Path(self._tmp.name) / "logs"
+        lander.event(7, 0, "merged abc, main green")
+        line = (lander.log_dir / LQ.EVENTS).read_text().strip()
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ticket \? PR #7 exit 0: merged abc, main green$")
+
     def test_end_reason(self) -> None:
         self.assertEqual(L.end_reason(["Merged #7: abc"], 4), "merged abc, main red")
         self.assertEqual(L.end_reason(["x", "STOP: no. Nothing was merged."], 1), "STOP: no. Nothing was merged.")

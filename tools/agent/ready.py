@@ -20,12 +20,17 @@ branch. Each step stops the run with one message when it fails, and the same com
    run `make sync-main` to resolve it.
 4. Regenerate the docs index when the branch changes docs/, then the gates: the ratchets (check_mypy,
    check_habits, check_py_sizes, check_ruff, without --update) and `make static`. A gate whose script is not in
-   the repo yet is skipped with a line saying so.
+   the repo yet is skipped with a line saying so. Then the extra stage: the project's own command, READY_EXTRA in
+   the Makefile (empty in the template: skipped with a line), run with `sh -c` at the worktree's top for up to
+   EXTRA_TIMEOUT seconds. Its last output line is printed; a failure or a timeout stops the run before the push,
+   with the last EXTRA_TAIL lines of its output. Use it for tests that a push should not wait for CI to catch,
+   such as the unit tests that read a changed data file.
 5. Commit the regenerated outputs that changed, by name; push HEAD to the branch's own name on origin (-u, never
    forced, never main).
 6. The gate line. With REMOTE=1 and a `remote:` target in the Makefile, `make remote CMD=./tools/check.sh` runs,
    its whole output saved under LOG_DIR, and must end ALL PASSED; the PR then opens ready for review. Its end is a
-   `remote` event on the status portal (tools/agent/events.py), with the branch and exit code. Without it,
+   `remote` event on the status portal (tools/agent/events.py), with the branch and exit code; a failure's message
+   names the failed jobs (check.sh's `FAILED:` line) and the log in its last line, and no PR opens. Without it,
    GitHub's required check is the gate and the PR opens as a draft, which `make land` marks ready once the check
    passed.
 7. Open the PR with TITLE (default: MSG's first line) and BODY or BODY_FILE plus the attribution footer. When the
@@ -47,6 +52,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -69,6 +75,8 @@ PASS_LINE = "ALL PASSED"
 DOCS_INDEX = "docs/INDEX.md"
 GH_ALLOWED = {("pr", "view"), ("pr", "create"), ("pr", "edit")}
 REMOTE_CMD = ("make", "remote", "CMD=./tools/check.sh")
+EXTRA_TIMEOUT = 900         # seconds the extra stage (READY_EXTRA) may run
+EXTRA_TAIL = 40             # its output lines shown when it fails
 DRAFT_NOTE = ("GitHub's check is the gate: `make ready` ran no remote check, so this PR opened as a draft; "
               "`make land` marks it ready once `check` passed.")
 
@@ -159,6 +167,8 @@ class Tools:
     gh_run: GhRun = default_gh
     regenerate: Sequence[Step] = REGENERATE
     checks: Sequence[Step] = CHECKS
+    extra: str = ""                     # READY_EXTRA: the project's extra stage, a shell command
+    extra_timeout: float = EXTRA_TIMEOUT
     log_dir: Path = LOG_DIR
     say: Callable[[str], None] = field(default=say_line)
 
@@ -287,6 +297,27 @@ def run_steps(repo: Path, steps: Sequence[Step], touched: set[str], say: Callabl
     return outputs
 
 
+def run_extra(repo: Path, command: str, timeout: float, say: Callable[[str], None]) -> None:
+    """The extra stage: READY_EXTRA through `sh -c`; skipped with a line when unset."""
+    if not command.strip():
+        say("extra stage: skipped, READY_EXTRA is not set in the Makefile")
+        return
+    say(f"extra stage: {command} (READY_EXTRA, up to {timeout:g} s)")
+    with subprocess.Popen(["sh", "-c", command], cwd=repo, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, start_new_session=True) as proc:
+        try:
+            text, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            os.killpg(proc.pid, signal.SIGKILL)     # its whole process group, so no child holds the pipe open
+            text, _ = proc.communicate()
+            tail = "\n".join(text.strip().splitlines()[-EXTRA_TAIL:])
+            raise ReadyError(f"extra stage timed out after {timeout:g} s: {command}\n{tail}".rstrip()) from exc
+    out = text.strip().splitlines()
+    if proc.returncode != 0:
+        raise ReadyError(f"extra stage failed ({proc.returncode}): {command}\n" + "\n".join(out[-EXTRA_TAIL:]))
+    say(f"extra stage: passed{': ' + out[-1] if out else ''}")
+
+
 def push(repo: Path, branch: str) -> None:
     """HEAD to the branch's own name on origin; never main, never forced."""
     check_branch(branch)
@@ -309,7 +340,10 @@ def remote_run(repo: Path, tools: Tools, branch: str, head: str) -> Path:
     tools.event("remote", f"remote check exit {code}", branch=branch, exit=code)
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     if code != 0 or PASS_LINE not in (line.strip() for line in text.splitlines()):
-        raise ReadyError(f"the remote run did not end {PASS_LINE} (exit {code}); log: {log}")
+        failed = next((line.strip()[len("FAILED:"):].strip() for line in reversed(text.splitlines())
+                       if line.startswith("FAILED:")), "")
+        raise ReadyError(f"the remote run did not end {PASS_LINE} (exit {code}); failed: {failed or 'no job named'}; "
+                         f"log: {log}")
     return log
 
 
@@ -412,6 +446,7 @@ def ready(repo: Path, req: Request, tools: Tools | None = None) -> Shipped:
         raise ReadyError("the branch has no change against origin/main; nothing to ship")
     outputs = run_steps(repo, tools.regenerate, touched, say)
     run_steps(repo, tools.checks, touched, say)
+    run_extra(repo, tools.extra, tools.extra_timeout, say)
     changed = [p for p in dict.fromkeys(outputs) if lines(git(repo, "status", "--porcelain", "--", p))]
     if changed:
         commit(repo, changed, "chore: regenerate " + ", ".join(changed), attribution)
@@ -437,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--body-file", default="", help="a .md or .txt file holding the PR body")
     parser.add_argument("--branch", default="", help="agent/<agent>/<topic>: rename an isolation worktree's branch")
     parser.add_argument("--remote", action="store_true", help="run the optional remote check first (REMOTE=1)")
+    parser.add_argument("--extra", default="", help="the extra stage's shell command (READY_EXTRA in the Makefile)")
     args = parser.parse_args(argv)
     try:
         if args.msg and args.msg_file:
@@ -446,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         msg = read_text_file(Path.cwd(), args.msg_file, "MSG_FILE") if args.msg_file else args.msg
         body = read_text_file(Path.cwd(), args.body_file, "BODY_FILE") if args.body_file else args.body
         shipped = ready(Path.cwd(), Request(tuple(args.files.split()), msg, args.title, body, args.branch,
-                                            args.remote))
+                                            args.remote), Tools(extra=args.extra))
     except (OSError, ReadyError) as exc:
         print(f"make ready: {exc}", file=sys.stderr)
         return 1

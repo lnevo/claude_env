@@ -25,6 +25,12 @@ behind others; 4 and 5 only at the head of the queue:
    --admin). The ticket is held through the end of step 5.
 5. Main's push run of WORKFLOW for the merge commit, found by its full 40-character SHA, is watched to the end and
    reported.
+6. After the ticket is released and the result is written (make land-wait does not wait for it), a land that merged
+   with main's push run watched green runs the housekeeping (HOUSEKEEPING, each for up to HOUSEKEEPING_TIMEOUT s):
+   `worktrees.py sweep --landed <branch>`, which removes the merged branch's own worktree at once when it is
+   unlocked, clean, idle and on origin/main (other merged worktrees keep the sweep's grace), then `orient.py
+   drop-stale`, which removes the Claimed lines whose worktree is gone. Their lines go to the land log; nothing
+   there changes the exit code.
 
 Exit 0 when the PR merged and main's run passed, 1 when it stopped before the merge (nothing merged), 2 for a bad
 call, 4 (MAIN_RED_EXIT) when it merged and main's run ended red, 5 (UNWATCHED_EXIT) when it merged but main's run
@@ -55,6 +61,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK = os.environ.get("LAND_CHECK") or "check"
 WORKFLOW = os.environ.get("LAND_WORKFLOW") or "check.yml"
 GH_TIMEOUT = 60
+LANDED = "{branch}"         # replaced by the merged branch in a HOUSEKEEPING step
+HOUSEKEEPING = (("tools/agent/worktrees.py", "sweep", "--landed", LANDED), ("tools/agent/orient.py", "drop-stale"))
+HOUSEKEEPING_TIMEOUT = 300  # seconds per housekeeping step
 POLL = 15                   # seconds between polls
 REGISTER_WAIT = 600         # seconds to wait for GitHub to register a check run or a push run
 RUN_WAIT = 3600             # seconds to wait for a registered run to finish
@@ -152,6 +161,9 @@ class Lander:
     out: list[str] = field(default_factory=list)
     ticket_number: int | None = None
     merged_sha: str | None = None
+    merged_branch: str = ""
+    main_green: bool = False            # watch_main saw main's push run green
+    housekeeping: Callable[[str], list[str]] | None = None    # step 6; main() sets it, the tests may
     _last_read: float | None = field(default=None, repr=False)
     _slug: str | None = field(default=None, repr=False)
 
@@ -163,7 +175,8 @@ class Lander:
         if self.log_dir is None:
             return
         try:
-            append_event(event_line(time.strftime("%H:%M:%S"), self.ticket_number, pr, code, reason), self.log_dir)
+            append_event(event_line(time.strftime("%Y-%m-%d %H:%M:%S"), self.ticket_number, pr, code, reason),
+                         self.log_dir)
         except OSError as e:
             self.say(f"events.log not written: {e}")
 
@@ -396,12 +409,44 @@ class Lander:
             self.say(f"STOP after the merge call: {e}. Check PR #{number} on GitHub before anything else.")
             return UNWATCHED_EXIT
         self.say(f"Merged #{number}: {sha}")
-        self.merged_sha = sha
+        self.merged_sha, self.merged_branch = sha, pr.branch
         try:
             queue.update(ticket, state="watching main's push run")
         except OSError as e:
             self.say(f"ticket state not written: {e}")
-        return self.watch_main(sha) if watch_main else 0
+        code = self.watch_main(sha) if watch_main else 0
+        self.main_green = watch_main and code == 0
+        return code
+
+    def after_merge(self) -> None:
+        """Step 6: housekeeping once a merge happened with main watched green; a line per result, never a change
+        to the exit code."""
+        if not (self.main_green and self.merged_branch and self.housekeeping):
+            return
+        try:
+            lines = self.housekeeping(self.merged_branch)
+        except Exception as e:  # the merge stands
+            lines = [f"housekeeping not run ({type(e).__name__}: {e})"]
+        for line in lines:
+            self.say(line)
+
+
+def run_housekeeping(branch: str, root: Path = ROOT) -> list[str]:
+    """Each HOUSEKEEPING step from the checkout `root`; its output lines, and a line for a step that failed."""
+    out = [f"housekeeping after the merge of {branch}:"]
+    for script, *args in HOUSEKEEPING:
+        argv = [sys.executable, str(root / script), *(branch if arg == LANDED else arg for arg in args)]
+        try:
+            done = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=HOUSEKEEPING_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            out.append(f"  {Path(script).name}: not run to the end ({e})")
+            continue
+        text = (done.stdout + done.stderr).strip()
+        out += [f"  {line}" for line in text.splitlines()] or [f"  {Path(script).name}: no output"]
+        if done.returncode != 0:
+            out.append(f"  {Path(script).name} exited {done.returncode}")
+    return out
 
 
 def already_queued(ticket: Ticket, log_dir: Path = LOG_DIR) -> str:
@@ -486,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if e.code == 0 else 2
     if not a.watch:
         return detach(a)
-    lander = Lander(poll=a.poll, log_dir=LOG_DIR)
+    lander = Lander(poll=a.poll, log_dir=LOG_DIR, housekeeping=run_housekeeping)
     code = lander.land(a.pr, watch_main=not a.no_watch_main, squash=a.squash, ticket=a.ticket)
     if lander.ticket_number is not None:
         try:
@@ -497,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     lander.event(a.pr, code, reason)
     status_event(a.pr, code, reason)
     print(f"land of #{a.pr} ended with exit {code}")
+    lander.after_merge()
     return code
 
 

@@ -138,6 +138,24 @@ class SweepTest(Project):
         self.assertIn(f"waiting {mine}", text)
         self.assertNotIn(open_work, text)
 
+    def test_landed_skips_the_grace_only_for_its_branch_on_origin_main(self) -> None:
+        landed, h1 = self.make("landed")
+        self.merged("agent/claude/landed", h1, timedelta(minutes=1))
+        sh("git", "merge", "-q", "--ff-only", "agent/claude/landed", cwd=self.main)
+        sh("git", "push", "-q", "origin", "main", cwd=self.main)
+        other, h2 = self.make("other")
+        self.merged("agent/claude/other", h2, timedelta(minutes=1))
+        lines = WT.sweep(repo=self.main, landed="agent/claude/landed")
+        self.assertFalse(os.path.exists(landed), lines)
+        self.assertTrue(os.path.isdir(other))
+        self.assertIn(f"waiting {other} (agent/claude/other): merged under 30 minutes ago", "\n".join(lines))
+
+    def test_landed_keeps_the_grace_when_its_commit_is_not_on_origin_main(self) -> None:
+        path, head = self.make("squashed")
+        self.merged("agent/claude/squashed", head, timedelta(minutes=1))
+        lines = WT.sweep(repo=self.main, landed="agent/claude/squashed")
+        self.assertTrue(os.path.isdir(path), lines)
+
     def test_commits_after_the_merge_are_kept(self) -> None:
         path, head = self.make("more")
         self.merged("agent/claude/more", head, timedelta(hours=2))
@@ -187,6 +205,13 @@ class PlanTest(unittest.TestCase):
         kept = WT.plan([self.main, t], lambda _t: NOW - timedelta(hours=2), [t.path + "/deep"], lambda _p: False,
                        now=NOW)
         self.assertEqual(kept[0], [])
+
+    def test_landed_skips_only_the_grace(self) -> None:
+        t = tree(self.dir + "/wt")
+        for dirty, removed in ((False, [t]), (True, [])):
+            got = WT.plan([self.main, t], lambda _t: NOW - timedelta(minutes=5), [], lambda _p, d=dirty: d, now=NOW,
+                          landed=lambda _t: True)
+            self.assertEqual(got[0], removed)
 
     def test_detached_is_never_swept(self) -> None:
         t = tree(self.dir + "/wt", None)
