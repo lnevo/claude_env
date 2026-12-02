@@ -5,6 +5,6 @@ alwaysApply: true
 
 Follow [`AGENTS.md`](../../AGENTS.md), and read [`wiki/home.md`](../../wiki/home.md) first as it says. A folder with rules of its own carries an `AGENTS.md`; read it before editing there.
 
-- **Close-out:** [`.claude/commands/done.md`](../../.claude/commands/done.md) is the definition of done and overrides the generic Cursor git protocol. Never edit in the main checkout: run `make wt TOPIC=<topic> AGENT=cursor` first and open `.claude/worktrees/<topic>/` as the workspace. Ship with `make ready` on the `agent/cursor/<topic>` branch. Cursor has no `/code-review`, so leave the merge to the owner.
+- **Close-out:** [`.claude/commands/done.md`](../../.claude/commands/done.md) is the definition of done and overrides the generic Cursor git protocol; the change's tier (docs, tools or live) says which of its steps run. Never edit in the main checkout: run `make wt TOPIC=<topic> AGENT=cursor` first and open `.claude/worktrees/<topic>/` as the workspace. Ship with `make ready` on the `agent/cursor/<topic>` branch. Cursor has no `/code-review`, so leave the merge to the owner.
 - **Guard:** [`.cursor/hooks.json`](../hooks.json) runs [`.cursor/hooks/main_guard.py`](../hooks/main_guard.py) before every shell command. It applies the rules of the Claude Code guard (`.claude/hooks/main_guard.py`), whose docstring lists them. Do not work around a deny.
 - **Subagents:** the agents in `.claude/agents/` hold their scope and read-only rules in each file. A Cursor agent doing the same job follows that file's rules.
