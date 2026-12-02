@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The process budget: a fixed cap on the descriptions every session loads, a cap on process code that falls each
-quarter, and one in, one out for four kinds of process file.
+quarter, and one in, one out for three kinds of process file.
 
     python3 tools/audit/check_process_budget.py            fail when a total is over its cap or a kind grew
     python3 tools/audit/check_process_budget.py --update   write the first baseline; refuses when one exists
@@ -19,14 +19,15 @@ are UTC dates, so runners in other time zones agree. A lane never lowers or rais
 date, and --update refuses once the file exists. Deleting the file and running --update again is the owner's call.
 
 One in, one out. A PR that adds a hook (a .claude/hooks/*.py script that a hook command runs: one in .claude/settings.json, or in a named agent's frontmatter; a module the hooks only import is
-not one), a named agent (.claude/agents/<name>.md), a check (a `run <name> ...` line of tools/check.sh) or an ADR
-(wiki/decisions/ADR-<number>-*.md; the ADR-000 template is not one) retires or merges one of the same kind: no
+not one), a named agent (.claude/agents/<name>.md) or a check (a `run <name> ...` line of tools/check.sh) retires or
+merges one of the same kind: no
 kind's count may be higher than at the base. The base is the merge base with origin/main, or HEAD~ when there is
 none (GitHub's pull request checkout: HEAD is the merge commit, HEAD~ the base branch). When neither resolves the
 rule is skipped with a note, except under CI (GITHUB_ACTIONS set), where it fails: the workflow fetches the base. It
 is also skipped when the base has no baseline file (the rule starts with the commit that adds it). The merge base
 uses origin/main as last fetched; `make ready` fetches first. Skills are not one in, one out: a new skill costs
-every session only its description, which the fixed cap holds.
+every session only its description, which the fixed cap holds. ADRs are not either: a decision record is read when
+needed, never loaded by every session.
 
 From the old skill-words key: a baseline written before description-words fails to parse. Rename the key to
 description-words and set its value to today's count (with it set to 1, the FAIL line names the count); keep
@@ -51,11 +52,10 @@ BASELINE_REL = "tools/audit/process_budget.json"
 CHECKS_REL = "tools/check.sh"
 SETTINGS_REL = ".claude/settings.json"
 PROCESS_DIRS = ("tools/agent", "tools/audit", "tools/ci", ".claude/hooks")
-SCAN_GLOBS = (".claude/skills/*/SKILL.md", *(f"{d}/**/*.py" for d in PROCESS_DIRS), ".claude/agents/*.md",
-              "wiki/decisions/ADR-*.md")
+SCAN_GLOBS = (".claude/skills/*/SKILL.md", *(f"{d}/**/*.py" for d in PROCESS_DIRS), ".claude/agents/*.md")
 Total = Literal["description-words", "process-lines"]
 TOTALS: tuple[str, ...] = get_args(Total)
-Kind = Literal["hooks", "agents", "checks", "ADRs"]
+Kind = Literal["hooks", "agents", "checks"]
 KINDS: tuple[str, ...] = get_args(Kind)
 FIXED_TOTALS = ("description-words",)         # caps that do not fall by quarter
 DESCRIBED = re.compile(r"\.claude/skills/[^/]+/SKILL\.md|\.claude/agents/[^/]+\.md")
@@ -71,9 +71,8 @@ FRONT_COMMAND = re.compile(r"^\s*command:\s*(.+)$", re.M)
 CHECK_STEP = re.compile(r"^[ \t]*run[ \t]+([A-Za-z0-9_.:-]+)(?=[ \t]|$)", re.M)
 KIND_FILES: dict[str, re.Pattern[str]] = {
     "agents": re.compile(r"\.claude/agents/[^/]+\.md"),
-    "ADRs": re.compile(r"wiki/decisions/ADR-(?!0+-)\d+-[^/]+\.md"),
 }
-KIND_PATHS = (".claude/hooks", ".claude/agents", "wiki/decisions", SETTINGS_REL, CHECKS_REL)
+KIND_PATHS = (".claude/hooks", ".claude/agents", SETTINGS_REL, CHECKS_REL)
 BASE_REFS = (("merge-base", "HEAD", "origin/main"), ("rev-parse", "--verify", "-q", "HEAD~"))
 CUT_NUM, CUT_DEN = 9, 10            # each quarter's cap is 9/10 of the one before
 QUARTER_MONTHS = 3
