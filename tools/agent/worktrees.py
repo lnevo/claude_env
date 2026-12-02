@@ -9,7 +9,7 @@ each other. The main checkout stays on main.
 
 `new` sets core.hooksPath (HOOKS_PATH) and the git merge drivers (MERGE_DRIVERS), checks out the submodules the
 checks need (CHECK_SUBMODULES; a fetch failure is reported and the worktree is still made), links the gitignored
-mirrors (MIRRORS) from the main checkout and lists them in info/exclude, and builds wiki/STATUS.md. The three
+mirrors (MIRRORS) from the main checkout and lists them in info/exclude. The three
 tuples are empty in the template; a project fills them in.
 
 `sweep` removes a worktree and its local branch only when all of these hold:
@@ -52,7 +52,6 @@ HOOKS_PATH = ".githooks"
 MIRRORS: tuple[str, ...] = ()  # gitignored folders linked from the main checkout, e.g. ("media",)
 CHECK_SUBMODULES: tuple[str, ...] = ()  # submodules tools/check.sh needs checked out
 MERGE_DRIVERS: tuple[tuple[str, str], ...] = ()  # (driver name, command), set as merge.<name>.driver
-STATUS_SCRIPT = "tools/agent/status.py"
 PR_LIMIT = 1000
 GIT_TIMEOUT = 60
 
@@ -307,7 +306,7 @@ def init_submodule(path: Path, rel: str) -> str:
 
 
 def setup(path: Path, main: Path) -> list[str]:
-    """Hooks path, merge drivers, submodules, mirrors and the status page for a new worktree; one warning each."""
+    """Hooks path, merge drivers, submodules and mirrors for a new worktree; one warning each."""
     warnings = []
     if (path / HOOKS_PATH).is_dir():
         git("config", "core.hooksPath", HOOKS_PATH, cwd=path)
@@ -329,12 +328,6 @@ def setup(path: Path, main: Path) -> list[str]:
             if src.exists() and not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.symlink_to(src)
-    script = path / STATUS_SCRIPT
-    if script.is_file() and (path / "wiki/status").is_dir():
-        done = subprocess.run([sys.executable, str(script), "--quiet"], cwd=path, capture_output=True, text=True,
-                              timeout=60)
-        if done.returncode != 0:
-            warnings.append(f"wiki/STATUS.md: {(done.stdout + done.stderr).strip()}; run make status")
     return warnings
 
 

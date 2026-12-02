@@ -64,4 +64,4 @@ A task that changes a script of about 500 lines or more, or one with no tests, l
 
 ## Pointers
 
-Git and worktrees: [`wiki/AGENTS_GIT.md`](wiki/AGENTS_GIT.md) · decisions: [`wiki/decisions/README.md`](wiki/decisions/README.md) · never list as pending: [`wiki/not-pending.md`](wiki/not-pending.md) · status: [`wiki/status/README.md`](wiki/status/README.md).
+Git and worktrees: [`wiki/AGENTS_GIT.md`](wiki/AGENTS_GIT.md) · decisions: [`wiki/decisions/README.md`](wiki/decisions/README.md) · never list as pending: [`wiki/not-pending.md`](wiki/not-pending.md) · open work: the list in [`wiki/home.md`](wiki/home.md).

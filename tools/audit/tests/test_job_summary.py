@@ -127,7 +127,7 @@ class CheckShCiTest(unittest.TestCase):
         out = done.stdout
         self.assertEqual(1, done.returncode, out + done.stderr)
         folds = FOLD.findall(out)
-        self.assertEqual(["agent-docs", "tracked-policy", "status", "process-budget"], [f[0] for f in folds][:4])
+        self.assertEqual(["agent-docs", "tracked-policy", "process-budget"], [f[0] for f in folds][:3])
         self.assertEqual("failed", folds[1][1])
         tokens = {f[2] for f in folds}
         self.assertEqual(1, len(tokens), out)
@@ -143,7 +143,7 @@ class CheckShCiTest(unittest.TestCase):
 
     def test_a_job_line_that_looks_like_a_command_stays_inside_the_stop(self) -> None:
         raw = "::endgroup::\n::error::x\nno newline at the end"
-        (self.root / "tools/agent/status.py").write_text(f"import sys\nsys.stdout.write({raw!r})\n")
+        (self.root / "tools/audit/check_agent_docs.py").write_text(f"import sys\nsys.stdout.write({raw!r})\n")
         done, _ = self.check_ci()
         self.assertRegex(done.stdout, r"(?m)^::stop-commands::(\w+)\n" + re.escape(raw) + r"\n::\1::\n::endgroup::\n")
         self.assertNotEqual(FOLD.findall(done.stdout)[0][2], FOLD.findall(self.check_ci()[0].stdout)[0][2])
