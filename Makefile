@@ -38,11 +38,16 @@ pre-commit:  ## Turn on the pre-commit hook in this clone (core.hooksPath=.githo
 docs-index:  ## Rebuild docs/INDEX.md
 	@python3 tools/build_docs_index.py
 
+# make ready's extra stage: a project command run after the checks and before the push, such as the unit tests
+# that read a changed data file. Empty: the stage is skipped with a line. Its timeout is ready.py's EXTRA_TIMEOUT.
+READY_EXTRA ?=
+
 ready:  ## Ship a lane from its worktree: make ready FILES="a b" MSG="..." | MSG_FILE=path [TITLE=...] [BODY=... | BODY_FILE=path] [BRANCH=agent/<a>/<topic>] [REMOTE=1]; commit, checks, push, PR; never merges
 	@python3 tools/agent/ready.py --files '$(subst ','"'"',$(value FILES))' --msg '$(subst ','"'"',$(value MSG))' \
 	  --msg-file '$(subst ','"'"',$(value MSG_FILE))' --title '$(subst ','"'"',$(value TITLE))' \
 	  --body '$(subst ','"'"',$(value BODY))' --body-file '$(subst ','"'"',$(value BODY_FILE))' \
-	  --branch '$(subst ','"'"',$(value BRANCH))' $(if $(filter 1 yes true,$(REMOTE)),--remote)
+	  --branch '$(subst ','"'"',$(value BRANCH))' $(if $(filter 1 yes true,$(REMOTE)),--remote) \
+	  --extra '$(subst ','"'"',$(value READY_EXTRA))'
 
 land:  ## Queue one PR to merge and return: make land PR=N [WATCH=1] [SQUASH=1]; then make land-wait PR=N
 	@test -n "$(PR)" || { echo 'make land: set PR=N' >&2; exit 2; }
@@ -55,8 +60,8 @@ land-wait:  ## Wait for make land PR=N's job to end; exits with its code
 	@test -n "$(PR)" || { echo 'make land-wait: set PR=N' >&2; exit 2; }
 	@python3 tools/agent/land_queue.py wait $(PR)
 
-sync-main:  ## Merge origin/main into this worktree's branch: make sync-main [CONTINUE=1 | ABORT=1]
-	@python3 tools/agent/sync_main.py $(if $(filter 1 yes true,$(CONTINUE)),--continue) $(if $(filter 1 yes true,$(ABORT)),--abort)
+sync-main:  ## Merge origin/main into this worktree's branch: make sync-main [CONTINUE=1 [KEEP="path ..."] | ABORT=1]; KEEP names a conflicted file without markers that is right as the merge left it
+	@python3 tools/agent/sync_main.py $(if $(filter 1 yes true,$(CONTINUE)),--continue) $(if $(filter 1 yes true,$(ABORT)),--abort) $(foreach k,$(KEEP),--keep '$(subst ','\'',$(k))')
 
 triage:  ## Verify /code-review findings: make triage PR=N FINDINGS=<json> [OUT=dir]
 	@test -n '$(subst ','"'"',$(value PR))' -a -n '$(subst ','"'"',$(value FINDINGS))' || { echo 'make triage: set PR=N FINDINGS=<file>' >&2; exit 2; }

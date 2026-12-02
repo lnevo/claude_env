@@ -9,11 +9,14 @@ FILE holds the findings as a JSON list of {file, line, summary, failure_scenario
 1. Reads the PR's head branch and full SHA (`gh pr view`), fetches that branch once, checks that the SHA is a commit
    here, and checks it out in a detached worktree in a temporary folder, removed when the run ends.
 2. Writes each finding's prompt to DIR/prompt-NN.md and starts one headless `claude -p --agent <agent>` per finding,
-   the prompt file on stdin and its cwd in that worktree: at most TRIAGE_JOBS (default 3) at once, each with a
-   timeout, --max-turns and --max-budget-usd. The only tools are Read, Grep and Glob: no Bash, so text from the PR
-   cannot make a verifier write a file or run a command. Before each start it counts the `claude` processes on the
-   machine, leaving out this run's own ancestors, and waits while they are at or above CLAUDE_SESSION_CAP (default
-   8); a finding that waits longer than TRIAGE_MAX_WAIT seconds (default 1800) is not verified.
+   the prompt file on stdin and its cwd in that worktree: at most TRIAGE_JOBS at once, each with a timeout,
+   --max-turns and --max-budget-usd. The only tools are Read, Grep and Glob: no Bash, so text from the PR cannot
+   make a verifier write a file or run a command. Before each start it counts the `claude` processes on the
+   machine, leaving out this run's own ancestors (the starting session), and waits while they are at or above the
+   session cap less one, so the starting session, the others and the verifiers stay within the cap; a finding that
+   waits longer than TRIAGE_MAX_WAIT seconds (default 1800) is not verified. Both defaults follow one setting, the
+   session cap: CLAUDE_SESSION_CAP, else SESSION_CAP (keep it equal to the cap in AGENTS.md, "Subagents").
+   TRIAGE_JOBS defaults to the cap less one, at most 3.
 3. Writes to DIR (default ~/.cache/claude-triage/<PR>/): one JSON per finding (the finding, the verdict, the evidence
    text, cost and duration), summary.json, and fix-brief.md: CONFIRMED findings with evidence and fix, PLAUSIBLE ones
    marked "check against the code", WRONG ones with a one-line reason, the verifiers that errored or timed out as
@@ -48,8 +51,8 @@ from typing import Callable, Iterator, Literal
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = Path.home() / ".cache" / "claude-triage"
-DEFAULT_JOBS = 3
-DEFAULT_CAP = 8
+SESSION_CAP = 8             # Claude sessions on this machine: the cap in AGENTS.md; $CLAUDE_SESSION_CAP overrides
+MAX_JOBS = 3
 DEFAULT_AGENT = "finding-verifier"
 DEFAULT_TIMEOUT = 300
 MAX_TURNS = 12
@@ -406,12 +409,20 @@ def env_int(name: str, default: int) -> int:
         return default
 
 
+def cap_defaults(sessions: int) -> tuple[int, int]:
+    """(verifiers at once, the process count each start waits below) for a cap of `sessions` Claude sessions. The
+    count leaves out the starting session, so it may reach the cap less one."""
+    others = max(1, sessions - 1)
+    return min(MAX_JOBS, others), others
+
+
 def main(argv: list[str] | None = None, repo: Path = ROOT) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("pr", type=int)
     ap.add_argument("--findings", type=Path, required=True, help="the /code-review findings JSON")
     ap.add_argument("--out", type=Path, help="output folder (default ~/.cache/claude-triage/<PR>)")
-    ap.add_argument("--jobs", type=int, default=env_int("TRIAGE_JOBS", DEFAULT_JOBS))
+    jobs, waits_below = cap_defaults(env_int("CLAUDE_SESSION_CAP", SESSION_CAP))
+    ap.add_argument("--jobs", type=int, default=env_int("TRIAGE_JOBS", jobs))
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds per verifier")
     args = ap.parse_args(argv)
     try:
@@ -421,8 +432,7 @@ def main(argv: list[str] | None = None, repo: Path = ROOT) -> int:
     except (OSError, ValueError, KeyError, TypeError, TriageError) as exc:
         print(f"triage: {exc}", file=sys.stderr)
         return 2
-    cap = SessionCap(env_int("CLAUDE_SESSION_CAP", DEFAULT_CAP),
-                     max_wait=env_int("TRIAGE_MAX_WAIT", DEFAULT_MAX_WAIT))
+    cap = SessionCap(waits_below, max_wait=env_int("TRIAGE_MAX_WAIT", DEFAULT_MAX_WAIT))
     out_dir = args.out or DEFAULT_OUT / str(args.pr)
     print(f"triage: PR #{args.pr}, {len(findings)} findings, {args.jobs} at once, head {head.sha}", flush=True)
     try:

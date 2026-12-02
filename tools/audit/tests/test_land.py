@@ -6,6 +6,8 @@ clock, so waits run in no time. Queue tickets go to a temp folder.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -14,9 +16,10 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e5_helpers import ROOT, load  # noqa: E402
+from e5_helpers import ROOT, git_env, load, make_repos  # noqa: E402
 
 LQ = load(ROOT / "tools/agent/land_queue.py", "land_queue")
 L = load(ROOT / "tools/agent/land.py", "tmpl_land_test")
@@ -206,6 +209,73 @@ class LandCase(unittest.TestCase):
         self.assertIn("--watch", started[0])
         self.assertEqual(len(list(self.queue.glob("*.json"))), 1)
         self.assertTrue((log_dir / "7-t1.log").exists())
+
+    def test_detach_runs_the_job_from_the_main_checkout(self) -> None:
+        with mock.patch.dict(os.environ, git_env()):
+            _, main, tree = make_repos(Path(self._tmp.name).resolve())
+        cwds: list[Path] = []
+
+        class Job:
+            pid = os.getpid()       # the pid the fake job puts on its ticket, so detach does not wait
+
+        def spawn(argv: list[str], **kw: Any) -> Job:
+            cwds.append(Path(kw["cwd"]))
+            ticket = Path(argv[argv.index("--ticket") + 1])
+            ticket.write_text(json.dumps({**json.loads(ticket.read_text()), "pid": os.getpid()}))
+            return Job()
+        args = argparse.Namespace(pr=7, poll=1.0, squash=False, no_watch_main=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(L.detach(args, self.queue, Path(self._tmp.name) / "logs", spawn, tree), 0)
+        self.assertEqual([c.resolve() for c in cwds], [main.resolve()])
+        (ticket,) = self.queue.glob("*.json")
+        self.assertEqual(json.loads(ticket.read_text())["checkout"], str(tree))   # the ticket still keeps it
+        self.assertEqual(L.main_root(Path(self._tmp.name)), Path(self._tmp.name))   # not a repo: itself
+
+    def test_housekeeping_runs_only_after_a_merge_with_main_watched_green(self) -> None:
+        got: list[str] = []
+
+        def tidy(branch: str) -> list[str]:
+            got.append(branch)
+            return ["removed the worktree"]
+
+        lander = self.lander()
+        lander.housekeeping = tidy
+        self.assertEqual(lander.land(7), 0)
+        lander.after_merge()
+        self.assertEqual(got, ["agent/claude/x"])
+        self.assertIn("removed the worktree", lander.out)
+        for setup, watch in ((lambda: setattr(self.gh, "push_conclusion", "failure"), True), (lambda: None, False)):
+            setup()
+            other = self.lander()
+            other.housekeeping = tidy
+            other.land(8, watch_main=watch)
+            self.assertFalse(other.main_green)
+            other.after_merge()
+        self.assertEqual(got, ["agent/claude/x"], "main red or unwatched: no housekeeping")
+
+    def test_a_failed_housekeeping_is_a_line(self) -> None:
+        lander = self.lander()
+        lander.housekeeping = lambda branch: 1 / 0
+        self.assertEqual(lander.land(7), 0)
+        lander.after_merge()
+        self.assertIn("housekeeping not run (ZeroDivisionError", lander.out[-1])
+
+    def test_run_housekeeping_passes_the_branch_and_reports_each_step(self) -> None:
+        root = Path(self._tmp.name) / "repo"
+        for script in ("tools/agent/worktrees.py", "tools/agent/orient.py"):
+            (root / script).parent.mkdir(parents=True, exist_ok=True)
+            (root / script).write_text("import sys\nprint(' '.join(sys.argv[1:]))\nsys.exit(len(sys.argv) - 2)\n")
+        lines = L.run_housekeeping("agent/claude/x", root)
+        self.assertEqual(lines, ["housekeeping after the merge of agent/claude/x:",
+                                 f"  sweep --landed agent/claude/x --land-pid {os.getpid()}",
+                                 "  worktrees.py exited 4", "  drop-stale"])
+
+    def test_events_log_lines_carry_the_date(self) -> None:
+        lander = self.lander()
+        lander.log_dir = Path(self._tmp.name) / "logs"
+        lander.event(7, 0, "merged abc, main green")
+        line = (lander.log_dir / LQ.EVENTS).read_text().strip()
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ticket \? PR #7 exit 0: merged abc, main green$")
 
     def test_end_reason(self) -> None:
         self.assertEqual(L.end_reason(["Merged #7: abc"], 4), "merged abc, main red")

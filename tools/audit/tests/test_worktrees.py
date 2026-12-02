@@ -138,6 +138,37 @@ class SweepTest(Project):
         self.assertIn(f"waiting {mine}", text)
         self.assertNotIn(open_work, text)
 
+    def test_landed_skips_the_grace_only_for_its_branch_on_origin_main(self) -> None:
+        landed, h1 = self.make("landed")
+        self.merged("agent/claude/landed", h1, timedelta(minutes=1))
+        sh("git", "merge", "-q", "--ff-only", "agent/claude/landed", cwd=self.main)
+        sh("git", "push", "-q", "origin", "main", cwd=self.main)
+        other, h2 = self.make("other")
+        self.merged("agent/claude/other", h2, timedelta(minutes=1))
+        lines = WT.sweep(repo=self.main, landed="agent/claude/landed")
+        self.assertFalse(os.path.exists(landed), lines)
+        self.assertTrue(os.path.isdir(other))
+        self.assertIn(f"waiting {other} (agent/claude/other): merged under 30 minutes ago", "\n".join(lines))
+
+    def test_landed_with_its_land_job_running_in_it(self) -> None:
+        path, head = self.make("held")
+        self.merged("agent/claude/held", head, timedelta(minutes=1))
+        sh("git", "merge", "-q", "--ff-only", "agent/claude/held", cwd=self.main)
+        sh("git", "push", "-q", "origin", "main", cwd=self.main)
+        job = subprocess.Popen(["sleep", "60"], cwd=path)
+        self.addCleanup(job.wait)
+        self.addCleanup(job.kill)
+        kept = WT.sweep(repo=self.main, landed="agent/claude/held")
+        self.assertTrue(os.path.isdir(path), kept)          # any other process still keeps it
+        lines = WT.sweep(repo=self.main, landed="agent/claude/held", land_pid=job.pid)
+        self.assertFalse(os.path.exists(path), lines)
+
+    def test_landed_keeps_the_grace_when_its_commit_is_not_on_origin_main(self) -> None:
+        path, head = self.make("squashed")
+        self.merged("agent/claude/squashed", head, timedelta(minutes=1))
+        lines = WT.sweep(repo=self.main, landed="agent/claude/squashed")
+        self.assertTrue(os.path.isdir(path), lines)
+
     def test_commits_after_the_merge_are_kept(self) -> None:
         path, head = self.make("more")
         self.merged("agent/claude/more", head, timedelta(hours=2))
@@ -188,6 +219,13 @@ class PlanTest(unittest.TestCase):
                        now=NOW)
         self.assertEqual(kept[0], [])
 
+    def test_landed_skips_only_the_grace(self) -> None:
+        t = tree(self.dir + "/wt")
+        for dirty, removed in ((False, [t]), (True, [])):
+            got = WT.plan([self.main, t], lambda _t: NOW - timedelta(minutes=5), [], lambda _p, d=dirty: d, now=NOW,
+                          landed=lambda _t: True)
+            self.assertEqual(got[0], removed)
+
     def test_detached_is_never_swept(self) -> None:
         t = tree(self.dir + "/wt", None)
         remove, kept = self.run_plan(t)
@@ -224,6 +262,14 @@ class BusyTest(unittest.TestCase):
             self.assertIn("land ticket 7", busy.why(wt))
             self.assertIsNone(BUSY.Busy(lambda: ([(99, wt)], []), me=99).why(wt))  # the sweep itself
             self.assertIn("no process scan", BUSY.Busy(lambda: (None, []), me=99).why(wt))
+
+    def test_the_land_job_that_runs_the_sweep_holds_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            wt = os.path.realpath(d)
+            self.assertIsNone(BUSY.Busy(lambda: ([(55, wt)], []), me=99, land_pid=55).why(wt))
+            self.assertIn("process 56", BUSY.Busy(lambda: ([(55, wt), (56, wt)], []), me=99, land_pid=55).why(wt))
+            Path(d, "1.json").write_text(json.dumps({"checkout": "/x", "pid": os.getpid()}))
+            self.assertEqual(BUSY.ticket_checkouts(Path(d), skip_pid=os.getpid()), [])
 
     def test_ticket_files(self) -> None:
         with tempfile.TemporaryDirectory() as d:

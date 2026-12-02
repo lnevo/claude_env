@@ -337,7 +337,7 @@ class LandQueue:
 
 
 def event_line(when: str, ticket: int | None, pr: int, code: int | None, reason: str) -> str:
-    """"HH:MM:SS ticket T PR #N exit C: REASON" ("running" for a job that goes on); the reason is one line."""
+    """"YYYY-MM-DD HH:MM:SS ticket T PR #N exit C: REASON" ("running" for a job that goes on); one line."""
     end = "running" if code is None else f"exit {code}"
     return f"{when} ticket {'?' if ticket is None else ticket} PR #{pr} {end}: " + " ".join(reason.split())
 
