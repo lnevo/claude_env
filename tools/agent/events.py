@@ -16,7 +16,8 @@ A line is {"at": ISO time with offset, "kind": KIND, "text": one line, ...fields
   note      text [project, lane, eta, blocker]              make note: an ETA, a blocker, an owner ruling
   sample    load1, cpus, sessions, subagents                this machine's load, written by the status build
 
-Shell: python3 tools/agent/events.py KIND "TEXT" [key=value ...]   (pr and exit are stored as numbers, the rest as text)
+Shell: python3 tools/agent/events.py KIND "TEXT" [key=value ...]   (pr and exit must be integers; the rest stays text)
+A note naming a lane names its project (or branch) too: a lane alone belongs to no project and would not show.
 A deploy script logs its end with, for example:
   python3 tools/agent/events.py deploy "site deploy exit $code" host=site "exit=$code" "commit=$(git rev-parse HEAD)"
 """
@@ -62,6 +63,9 @@ def append(kind: str, text: str = "", *, at: datetime | None = None, folder: Pat
     """Append one event and return it. One write call per line, so lines from several processes never interleave."""
     if kind not in KINDS:
         raise ValueError(f"unknown event kind {kind!r}; one of {', '.join(KINDS)}")
+    for key in NUMBERS:
+        if key in fields and fields[key] is not None and (type(fields[key]) is not int):
+            raise ValueError(f"{key} must be an integer, not {fields[key]!r}")
     when = at or now()
     event = {"at": when.isoformat(), "kind": kind, **({"text": text} if text else {}),
              **{k: v for k, v in fields.items() if v is not None and v != ""}}
@@ -105,11 +109,11 @@ def read(since: date, folder: Path | None = None) -> Iterator[dict[str, Any]]:
 
 
 def parse_value(key: str, raw: str) -> Any:
+    """pr and exit as integers (ValueError for anything else), the rest as the text given."""
     if key in NUMBERS:
-        try:
-            return int(raw)
-        except ValueError:
-            pass
+        if not raw.strip().lstrip("-").isdigit():
+            raise ValueError(f"{key} must be an integer, not {raw!r}")
+        return int(raw)
     return raw
 
 
@@ -124,7 +128,12 @@ def main(argv: list[str] | None = None) -> int:
         key, sep, raw = kv.partition("=")
         if not sep or not key:
             ap.error(f"not key=value: {kv!r}")
-        fields[key] = parse_value(key, raw)
+        try:
+            fields[key] = parse_value(key, raw)
+        except ValueError as e:
+            ap.error(str(e))
+    if args.kind == "note" and fields.get("lane") and not (fields.get("project") or fields.get("branch")):
+        ap.error("a note with LANE needs PROJECT (the wiki/projects page) too, or the portal cannot place it")
     record(args.kind, args.text, **fields)   # the log is a record, never a reason for the calling tool to fail
     return 0
 

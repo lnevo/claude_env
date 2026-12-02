@@ -42,7 +42,10 @@ EVENTS_SHOWN = 200
 DEPLOYS_SHOWN = 30
 SAMPLES_SHOWN = 720          # per project page: thinned evenly when the project ran longer than 12 hours
 PR_FIELDS = "number,title,state,headRefName,createdAt,mergedAt,closedAt,url,isDraft"
-GITHUB_URL = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?(?P<host>[^:/]+)[:/](?P<slug>[^/]+/[^/]+?)(?:\.git)?/?$")
+URL_REMOTE = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*)://(?:[^@/]+@)?(?P<host>[^/:]+)(?::\d+)?/(?P<path>.+)")
+SCP_REMOTE = re.compile(r"(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>[^/].*)")    # git@host:owner/name.git
+SLUG = re.compile(r"[^/\s]+/[^/\s]+")
+GITHUB = "github.com"
 Run = Callable[..., Any]
 
 
@@ -50,6 +53,7 @@ class Repo(NamedTuple):
     name: str                   # shown as the portal's title
     slug: str                   # owner/name on GitHub; '' when the remote is not a GitHub-style URL
     url: str                    # the repo's web page; '' with no slug
+    host: str = GITHUB          # the GitHub host; any other is passed to gh as GH_HOST
 
 
 @dataclass
@@ -87,16 +91,31 @@ def git(run: Run, *args: str) -> str:
 
 # ---- the repo ----
 
+def parse_remote(url: str) -> Optional[tuple[str, str]]:
+    """(host, owner/name) of a remote URL (scheme://[user@]host[:port]/o/r[.git] or [user@]host:o/r[.git]); None
+    for a local path or file:// remote, or a path that is not two parts."""
+    url = url.strip()
+    m = URL_REMOTE.fullmatch(url)
+    if m and m.group("scheme") == "file":
+        return None
+    m = m or (None if "://" in url else SCP_REMOTE.fullmatch(url))
+    if not m:
+        return None
+    path = m.group("path").rstrip("/")
+    path = path[:-4] if path.endswith(".git") else path
+    return (m.group("host"), path) if SLUG.fullmatch(path) else None
+
+
 def repo_info(run: Run = subprocess.run) -> Repo:
     """The repo the `origin` remote names; the name falls back to the main checkout's folder name."""
     try:
-        m = GITHUB_URL.match(git(run, "remote", "get-url", "origin").strip())
+        got = parse_remote(git(run, "remote", "get-url", "origin"))
     except (OSError, subprocess.SubprocessError):
-        m = None
-    if not m:
+        got = None
+    if not got:
         return Repo(repo_name(REPO), "", "")
-    slug = m.group("slug")
-    return Repo(slug.split("/")[1], slug, f"https://{m.group('host')}/{slug}")
+    host, slug = got
+    return Repo(slug.split("/")[1], slug, f"https://{host}/{slug}", host)
 
 
 # ---- wiki pages ----
@@ -124,9 +143,10 @@ def wiki_pages(run: Run = subprocess.run) -> dict[str, str]:
 # ---- GitHub ----
 
 def gh(run: Run, repo: Repo, *args: str) -> Any:
-    """One gh call for this repo, its JSON parsed; --repo only when the remote named one."""
+    """One gh call for this repo, its JSON parsed; --repo only when the remote named one, GH_HOST off github.com."""
     cmd = ["gh", *args, *(["--repo", repo.slug] if repo.slug else [])]
-    return json.loads(run(cmd, capture_output=True, text=True, check=True, timeout=60, cwd=str(REPO)).stdout)
+    env = {**os.environ, "GH_HOST": repo.host} if repo.slug and repo.host != GITHUB else None
+    return json.loads(run(cmd, capture_output=True, text=True, check=True, timeout=60, cwd=str(REPO), env=env).stdout)
 
 
 def pull_requests(repo: Repo, run: Run = subprocess.run) -> Optional[list[dict[str, Any]]]:
@@ -206,10 +226,12 @@ def build_projects(evs: list[dict[str, Any]], prs: list[dict[str, Any]], pages: 
 
     def owner(ev: dict[str, Any]) -> Optional[tuple[str, str]]:
         """(project, lane) an event belongs to: named in it, or through its branch or PR."""
-        if ev.get("project"):
-            return ev["project"], ev.get("lane", "")
         branch = ev.get("branch") or pr_branch.get(ev.get("pr", -1), "")
-        return branch_lane.get(branch)
+        by_branch_lane = branch_lane.get(branch)
+        if ev.get("project"):           # no lane named: the branch's lane (make wt PROJECT= without LANE: its topic)
+            same = by_branch_lane and by_branch_lane[0] == ev["project"]
+            return ev["project"], ev.get("lane") or (by_branch_lane[1] if same and by_branch_lane else "")
+        return by_branch_lane
 
     for ev in evs:
         own = owner(ev)
@@ -270,9 +292,10 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 
 def eta_at(eta: str, given: str) -> str:
     """An ETA as a local ISO time, read at `given`, the time of the note that gave it; '' when it is no time.
-      "HH:MM" or "HHMM"         the first such time no more than an hour before `given`: 00:15 noted at 22:44 is tomorrow
-      "Thu 14:00"               the first such weekday (three letters or the full name, any case) and time no more than
-                                an hour before `given`, at most a week on
+      "HH:MM" or "HHMM"         the first such time no earlier than an hour before `given`: 00:15 noted at 22:44 is
+                                tomorrow, 23:50 noted at 00:05 is the day before (15 minutes late)
+      "Thu 14:00"               the first such weekday (three letters or the full name, any case) and time no earlier
+                                than an hour before `given`, at most a week on: Tue 23:50 noted Wed 00:05 is that Tuesday
       "2026-12-03 14:00"        that day and time (also with a T), for any ETA further off
     Days are counted on the local clock, and the offset is the one in force on the ETA's day (a DST change between)."""
     text = str(eta or "").strip()
@@ -287,16 +310,17 @@ def eta_at(eta: str, given: str) -> str:
     m = re.fullmatch(r"(?:([A-Za-z]+)\s+)?(\d{1,2}):?(\d{2})", text)
     if not m or int(m.group(2)) > 23 or int(m.group(3)) > 59:
         return ""
-    t = base.replace(hour=int(m.group(2)), minute=int(m.group(3)), second=0, microsecond=0)
+    start = base - timedelta(hours=1)
+    t = start.replace(hour=int(m.group(2)), minute=int(m.group(3)), second=0, microsecond=0)
     if m.group(1):
         word = m.group(1).lower()
         day = next((i for i, name in enumerate(WEEKDAYS) if word in (name, name[:3])), None)
         if day is None:
             return ""
         t += timedelta(days=(day - t.weekday()) % 7)
-        if t < base - timedelta(hours=1):
+        if t < start:
             t += timedelta(days=7)
-    elif t < base - timedelta(hours=1):
+    elif t < start:
         t += timedelta(days=1)
     return t.astimezone().isoformat(timespec="seconds")
 

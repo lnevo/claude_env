@@ -3,7 +3,9 @@
 (function () {
 'use strict';
 const {esc,short,hm,ms,when}=Portal;
-const prLink=n=>Portal.REPO?`<a href="${Portal.REPO}/pull/${n}"${Portal.out(Portal.REPO)}>#${n}</a>`:`#${n}`;
+/** A PR link; only a positive integer renders (event fields are data from anywhere), and it is escaped anyway. */
+const prLink=n=>{const k=Number(n); if(!Number.isInteger(k)||k<=0) return ''; const R=Portal.REPO;
+  return R?`<a href="${esc(R)}/pull/${esc(k)}"${Portal.out(R)}>#${esc(k)}</a>`:`#${esc(k)}`;};
 const STATUS={running:'run',review:'run',ci:'run',remote:'run',merged:'good',done:'good',blocked:'warn',failed:'bad',queued:''};
 const pill=s=>`<span class="pill ${STATUS[s]??''}">${esc(s)}</span>`;
 const dur=m=>m<60?`${Math.round(m)} min`:m<48*60?`${(m/60).toFixed(1)} h`:`${Math.round(m/1440)} days`;
@@ -18,17 +20,18 @@ const exitCls=e=>e==null?'':(+e===0?'good':'bad');
 // its lanes into a few pixels.
 const DONE=['done','merged'], GAP=90*60e3, BREAK=34;
 /** An ETA as a time, for data without `eta_at` (a work.json older than the page), by
-    work.py's eta_at rule: "HH:MM" is its first time no more than an hour before `from`, when the ETA was given;
-    "Thu 14:00" the first such weekday and time; "YYYY-MM-DD HH:MM" that time. This keeps the page right when the data lags. */
+    work.py's eta_at rule: "HH:MM" is its first time no earlier than an hour before `from`, when the ETA was given
+    (23:50 given at 00:05 is the day before, 15 minutes late); "Thu 14:00" the first such weekday and time by the same
+    rule; "YYYY-MM-DD HH:MM" that time. This keeps the page right when the data lags. */
 const DAYS=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
 function etaAt(eta, from){
   const s=String(eta||'').trim(), d=/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):?(\d{2})$/.exec(s);
   if(d) return new Date(+d[1],+d[2]-1,+d[3],+d[4],+d[5]).getTime();
   const m=/^(?:([A-Za-z]+)\s+)?(\d{1,2}):?(\d{2})$/.exec(s); if(!m||+m[2]>23||+m[3]>59||from==null||isNaN(from)) return null;
-  const t=new Date(from); t.setHours(+m[2],+m[3],0,0);
+  const start=from-3600e3, t=new Date(start); t.setHours(+m[2],+m[3],0,0);
   if(m[1]){const w=m[1].toLowerCase(), day=DAYS.findIndex(n=>w===n||w===n.slice(0,3)); if(day<0) return null;
-    t.setDate(t.getDate()+(day-t.getDay()+7)%7); if(t.getTime()<from-3600e3) t.setDate(t.getDate()+7);}
-  else if(t.getTime()<from-3600e3) t.setDate(t.getDate()+1);
+    t.setDate(t.getDate()+(day-t.getDay()+7)%7); if(t.getTime()<start) t.setDate(t.getDate()+7);}
+  else if(t.getTime()<start) t.setDate(t.getDate()+1);
   return t.getTime();
 }
 /** When lane `l`'s ETA was given: its last note with an ETA, else its last change, else the run's start. */

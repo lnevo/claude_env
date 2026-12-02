@@ -28,7 +28,8 @@ import worktrees  # noqa: E402
 
 TZ = timezone(timedelta(hours=-5))
 PROJECTS_JS = ROOT / "tools/status/site/work/projects.js"
-JS_STUBS = "global.window={};global.Portal={esc:String,short:String,hm:String,ms:Date.parse,when:String,REPO:'',out:()=>''};"
+JS_STUBS = ("global.window={};global.Portal={esc:s=>String(s??'').replace(/[&<>\"']/g,c=>'&#'+c.charCodeAt(0)+';'),"
+            "short:String,hm:String,ms:Date.parse,when:String,REPO:'',out:()=>''};")
 
 
 def at(hhmm: str, day: str = "2026-11-30") -> str:
@@ -111,6 +112,25 @@ class EventsTest(unittest.TestCase):
         (self.dir / "2026-11-30.jsonl").write_text('{"at": "b", "kind": "note"}\nnot json\n[1]\n{"kind": "note"}\n')
         self.assertEqual([e["at"] for e in events.read(date(2026, 11, 29))], ["b"])
 
+    def test_a_pr_or_exit_that_is_no_integer_is_refused_and_nothing_written(self) -> None:
+        for bad in ({"pr": "7\"><img src=x onerror=alert(1)>"}, {"exit": "0x"}, {"pr": True}):
+            with self.assertRaises(ValueError):
+                events.append("merge", "x", **bad)
+        cli = subprocess.run([sys.executable, str(ROOT / "tools/agent/events.py"), "note", "x", "pr=7 onclick=1"],
+                             capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 2)
+        self.assertIn("pr must be an integer", cli.stderr)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_a_note_with_a_lane_but_no_project_is_refused(self) -> None:
+        cli = subprocess.run([sys.executable, str(ROOT / "tools/agent/events.py"), "note", "x", "lane=L1", "eta=14:00"],
+                             capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 2)
+        self.assertIn("needs PROJECT", cli.stderr)
+        self.assertEqual(list(self.dir.iterdir()), [])
+        subprocess.run([sys.executable, str(ROOT / "tools/agent/events.py"), "note", "x", "lane=L1", "project=p"], check=True)
+        self.assertEqual(len(logged(self.dir)), 1)
+
     def test_cli_keeps_text_as_text_and_pr_and_exit_as_numbers(self) -> None:
         subprocess.run([sys.executable, str(ROOT / "tools/agent/events.py"), "deploy", "site deploy exit 0", "host=site",
                         "pr=12", "exit=0", "commit=1234567", "lane=7", "eta=1430"], check=True)
@@ -157,6 +177,17 @@ def pr(number: int, branch: str, state: str, merged: str | None = None) -> dict[
 
 
 class ProjectsTest(unittest.TestCase):
+    def test_make_wt_with_project_and_no_lane_files_the_lane_under_its_topic(self) -> None:
+        evs: list[dict[str, Any]] = [
+            {"at": at("12:00"), "kind": "worktree", "branch": "agent/claude/fix", "topic": "fix", "project": "p"},
+            {"at": at("12:10"), "kind": "note", "project": "p", "text": "Owner: ruling"},
+            {"at": at("12:30"), "kind": "merge", "text": "merged abc", "pr": 9, "commit": "abc"},
+            {"at": at("12:40"), "kind": "note", "lane": "L9", "eta": "14:00", "text": "old line, no project"}]
+        (p,) = work.build_projects(evs, [pr(9, "agent/claude/fix", "MERGED", "2026-11-30T17:30:00Z")], {})
+        (lane,) = p.lanes                                   # the project-wide note adds no lane; the old line is skipped
+        self.assertEqual((lane.id, lane.status, lane.started, lane.prs), ("fix", "merged", at("12:00"), [9]))
+        self.assertEqual(len(p.timeline), 3)
+
     def test_wiki_status_reads_title_status_and_coordinator(self) -> None:
         self.assertEqual(work.wiki_status(PAGE), ("Status portal", "running", "lead, since 2026-11-30 12:00"))
         self.assertEqual(work.wiki_status("# X\n\nStatus: done (2026-11-29)\n")[1], "done")
@@ -220,6 +251,24 @@ class EtaTest(unittest.TestCase):
         (p,) = work.build_projects(evs, [], {})
         self.assertEqual((p.lanes[0].eta, p.lanes[0].eta_at), ("00:15", at("00:15", "2026-12-01")))
 
+    def test_an_eta_up_to_an_hour_before_the_note_stays_on_its_day_across_midnight_and_a_week(self) -> None:
+        self.assertEqual(work.eta_at("23:50", at("00:05", "2026-12-01")), at("23:50"))           # 15 min late
+        self.assertEqual(work.eta_at("23:00", at("00:05", "2026-12-01")), at("23:00", "2026-12-01"))   # over an hour: tonight
+        # 2026-11-30 is a Monday, 2026-12-02 a Wednesday
+        self.assertEqual(work.eta_at("Tue 23:50", at("00:05", "2026-12-02")), at("23:50", "2026-12-01"))
+        self.assertEqual(work.eta_at("Tue 22:00", at("00:05", "2026-12-02")), at("22:00", "2026-12-08"))
+        self.assertEqual(work.eta_at("Mon 11:30", at("12:00")), at("11:30"))
+        self.assertEqual(work.eta_at("Mon 10:30", at("12:00")), at("10:30", "2026-12-07"))
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_page_reads_etas_both_ways_as_work_py_does(self) -> None:
+        cases = [("23:50", at("00:05", "2026-12-01")), ("23:00", at("00:05", "2026-12-01")), ("00:15", at("22:44")),
+                 ("Tue 23:50", at("00:05", "2026-12-02")), ("Tue 22:00", at("00:05", "2026-12-02")),
+                 ("Mon 10:30", at("12:00")), ("thursday 14:00", at("12:00"))]
+        got = node(f"console.log(JSON.stringify({json.dumps(cases)}.map(([e,f])=>window.Work.etaAt(e,Date.parse(f)))))")
+        want = [datetime.fromisoformat(work.eta_at(e, f)).timestamp() * 1000 for e, f in cases]
+        self.assertEqual(got, want)
+
     def test_an_eta_can_name_a_weekday_or_a_date(self) -> None:
         # 2026-11-30 is a Monday
         self.assertEqual(work.eta_at("Thu 14:00", at("12:00")), at("14:00", "2026-12-03"))
@@ -243,6 +292,16 @@ class EtaTest(unittest.TestCase):
         self.assertIn("ETA 00:15", got["svg"])
         self.assertIn(">2026-12-01<", got["svg"])                  # the axis runs past midnight to the ETA
         self.assertEqual((got["thu"], got["bad"]), ("2026-12-03T19:00:00.000Z", None))   # weekdays read as work.py does
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class PrLinkTest(unittest.TestCase):
+    def test_only_a_positive_integer_renders_and_it_is_escaped(self) -> None:
+        got = node("Portal.REPO='https://h.invalid/o/r\"x';console.log(JSON.stringify("
+                   "[7,'12','7\"><img src=x onerror=alert(1)>',0,-3,'1.5',null].map(window.Work.prLink)))")
+        self.assertEqual(got[0], '<a href="https://h.invalid/o/r&#34;x/pull/7">#7</a>')
+        self.assertEqual(got[1], '<a href="https://h.invalid/o/r&#34;x/pull/12">#12</a>')
+        self.assertEqual(got[2:], ["", "", "", "", ""])
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -271,6 +330,23 @@ class GitAndGitHubTest(unittest.TestCase):
              "updatedAt": "2026-11-30T19:04:00Z", "headSha": "b" * 40, "url": "u2"},
             {"conclusion": "failure", "status": "completed", "createdAt": "2026-11-30T18:00:00Z",
              "updatedAt": "2026-11-30T18:10:00Z", "headSha": "c" * 40, "url": "u3"}]
+
+    def test_remote_forms_local_paths_and_other_hosts(self) -> None:
+        self.assertEqual(work.parse_remote("ssh://git@github.com:22/acme/widgets.git"), ("github.com", "acme/widgets"))
+        self.assertEqual(work.parse_remote("git@git.example.com:acme/widgets.git"), ("git.example.com", "acme/widgets"))
+        for local in ("../x/y", "/abs/path", "/abs/o/r.git", "file:///srv/o/r.git", "./o/r", "C:/o/r",
+                      "https://github.com/acme"):
+            self.assertIsNone(work.parse_remote(local), local)
+        repo = work.repo_info(FakeRun([(["git", "remote", "get-url", "origin"], "https://git.example.com/acme/widgets\n")]))
+        self.assertEqual(repo, work.Repo("widgets", "acme/widgets", "https://git.example.com/acme/widgets", "git.example.com"))
+        envs: list[Any] = []
+
+        def run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+            envs.append(kw.get("env"))
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+        work.pull_requests(repo, run)
+        work.pull_requests(work.Repo("w", "acme/w", "https://github.com/acme/w"), run)
+        self.assertEqual((envs[0]["GH_HOST"], envs[1]), ("git.example.com", None))
 
     def test_the_repo_comes_from_the_origin_remote(self) -> None:
         for url in ("git@github.com:acme/widgets.git", "https://github.com/acme/widgets", "ssh://git@github.com/acme/widgets.git/"):
@@ -378,6 +454,19 @@ class BuildTest(unittest.TestCase):
         quiet = mock.patch("sys.stderr", self.err)
         quiet.start()
         self.addCleanup(quiet.stop)
+
+    def test_a_build_replaces_out_whole_so_a_deleted_page_goes(self) -> None:
+        out = self.tmp / "site"
+        (out / "old").mkdir(parents=True)
+        (out / "old" / "gone.html").write_text("stale")
+        with mock.patch.object(build.work, "main", side_effect=lambda a: Path(a[0]).write_text("{}")):
+            build.build(out, from_checkout=True, sample=False)
+        self.assertFalse((out / "old").exists())
+        self.assertTrue((out / "data" / "work.json").is_file())
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.startswith(".site")), [])  # no temp left
+        with mock.patch.object(build.work, "main", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            build.build(out, from_checkout=True, sample=False)
+        self.assertTrue((out / "data" / "work.json").is_file())     # a failed build leaves the last good one
 
     def test_a_local_build_writes_the_pages_and_the_data_into_out(self) -> None:
         out = self.tmp / "site"

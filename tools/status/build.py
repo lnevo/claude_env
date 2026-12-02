@@ -4,7 +4,9 @@
   OUT/index.html, work/, shared/   the pages, from origin/main's tools/status/site/ (--from-checkout: this checkout)
   OUT/data/work.json               tools/status/work.py: projects, lanes, PRs, deploys, host load, hook blocks
 
-OUT defaults to ~/.cache/<repo>/status-site/ (events.cache_root()), outside the repo. origin/main is fetched at
+OUT defaults to ~/.cache/<repo>/status-site/ (events.cache_root()), outside the repo. Each build writes a fresh
+folder beside OUT and renames it into place, so a page deleted from the site goes, and neither the server nor the
+publish step sees a half-built folder; OUT holds only what the build writes. origin/main is fetched at
 most every FETCH_EVERY; a failed fetch builds from the last one.
 
 The data code runs from origin/main too, like the pages: CODE_PATHS at origin/main's commit are extracted to
@@ -80,13 +82,34 @@ def pages(out: Path, from_checkout: bool) -> None:
 
 
 def build(out: Path, from_checkout: bool = False, sample: bool = True) -> None:
-    """Build the portal into `out`: the pages, then data/work.json."""
+    """Build the portal into a fresh folder beside `out` (the pages, then data/work.json) and swap it in."""
     if not from_checkout:
         fetch_if_due()
-    out.mkdir(parents=True, exist_ok=True)
-    pages(out, from_checkout)
-    (out / "data").mkdir(exist_ok=True)
-    work.main([str(out / "data" / "work.json")] + ([] if sample else ["--no-sample"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    new = out.parent / f".{out.name}.new.{os.getpid()}"
+    shutil.rmtree(new, ignore_errors=True)
+    try:
+        new.mkdir()
+        pages(new, from_checkout)
+        (new / "data").mkdir(exist_ok=True)
+        work.main([str(new / "data" / "work.json")] + ([] if sample else ["--no-sample"]))
+        swap(new, out)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+
+
+def swap(new: Path, out: Path) -> None:
+    """Rename `new` to `out`; the old `out` is moved aside first and removed after."""
+    old = out.parent / f".{out.name}.old.{os.getpid()}"
+    if out.exists():
+        os.rename(out, old)
+    try:
+        os.rename(new, out)
+    except OSError:
+        if old.exists() and not out.exists():
+            os.rename(old, out)     # put the last good build back
+        raise
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def main_code() -> Optional[Path]:
