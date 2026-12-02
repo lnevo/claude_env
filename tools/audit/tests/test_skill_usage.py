@@ -47,7 +47,20 @@ class LoadsTest(unittest.TestCase):
                  json.dumps({"type": "assistant", "message": {"content": [
                      {"type": "tool_use", "name": "Skill", "input": "not an object"}]}}),
                  '{"name":"Skill" not json']
-        self.assertEqual(skill_usage.loads(lines), Counter({"coordinate": 2, "folder-skill": 1, "done": 1, "": 1}))
+        got = skill_usage.loads(lines, folders=frozenset({"tools/x"}))
+        self.assertEqual(got, Counter({"coordinate": 2, "folder-skill": 1, "done": 1, "": 1}))
+
+    def test_a_prefix_that_is_no_skill_folder_keeps_the_full_name(self) -> None:
+        lines = [skill_call("anthropic-skills:docs"), typed("some-plugin:code-review"), skill_call("tools:x"),
+                 skill_call("tools/y:z"), typed("tools/y:z")]
+        got = skill_usage.loads(lines, folders=frozenset({"tools", "apps/web"}))
+        self.assertEqual(got, Counter({"anthropic-skills:docs": 1, "some-plugin:code-review": 1, "x": 1,
+                                       "tools/y:z": 2}))
+
+    def test_skill_folders_are_the_folders_with_skills_of_their_own(self) -> None:
+        skills = {"a": ".claude/skills/a/SKILL.md", "b": "tools/.claude/skills/b/SKILL.md",
+                  "c": "apps/web/.claude/skills/c/SKILL.md"}
+        self.assertEqual(skill_usage.skill_folders(skills), frozenset({"tools", "apps/web"}))
 
     def test_quoted_commands_are_not_loads(self) -> None:
         quoted = "<command-name>/done</command-name>"
@@ -63,6 +76,14 @@ class LoadsTest(unittest.TestCase):
                  skill_call("dashboard", "not a time"), skill_call("whats-left", "2026-12-01T12:00:00")]
         got = skill_usage.loads(lines, datetime.date(2026, 11, 1))
         self.assertEqual(got, Counter({"coordinate": 1, "done": 1, "dashboard": 1, "whats-left": 1}))
+
+
+    def test_a_window_of_n_days_ends_today_and_holds_n_days(self) -> None:
+        today = datetime.date(2026, 12, 2)
+        self.assertEqual(skill_usage.window_start(30, today), datetime.date(2026, 11, 3))
+        self.assertEqual(skill_usage.window_start(1, today), today)
+        lines = [skill_call("a", "2026-11-03T12:00:00Z"), skill_call("b", "2026-11-02T12:00:00Z")]
+        self.assertEqual(skill_usage.loads(lines, skill_usage.window_start(30, today)), Counter({"a": 1}))
 
 
 class SkillsAndReportTest(unittest.TestCase):
@@ -98,6 +119,11 @@ class MainTest(unittest.TestCase):
             "Skill loads in the last 7 days (Skill calls and typed commands):",
             "      2  coordinate  (.claude/skills/coordinate/SKILL.md)",
             "      0  dashboard  (.claude/skills/dashboard/SKILL.md)", "Not loaded: dashboard"])
+
+    def test_days_below_one_is_refused(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            skill_usage.main(["--days", "0"], folders=[])
+        self.assertEqual(stop.exception.code, 2)
 
     def test_main_outside_a_repo_is_one_error_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

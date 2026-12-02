@@ -77,6 +77,7 @@ class BaselineTest(unittest.TestCase):
         cases = [([], "exactly the keys"), ({"start": "2026-11-28"}, "exactly the keys"),
                  ({"start": "28/11/2026", "counts": {}}, "YYYY-MM-DD"),
                  ({"start": "2026-11-28", "counts": {"description-words": 1}}, "exactly description-words"),
+                 ({"start": "2026-11-28", "counts": {"skill-words": 1, "process-lines": 1}}, "exactly description-words"),
                  ({"start": "2026-11-28", "counts": {"description-words": 1, "process-lines": 0}}, "above 0"),
                  ({"start": "2026-11-28", "counts": {"description-words": True, "process-lines": 2}}, "whole number")]
         for data, message in cases:
@@ -108,6 +109,14 @@ class CountTest(unittest.TestCase):
                 (root / rel).write_text(text, encoding="utf-8")
             got = B.totals(root, [*files, "tools/agent/deleted.py"])
         self.assertEqual(got, {"description-words": 4, "process-lines": 6})
+
+    def test_a_block_description_counts_across_blank_lines_and_not_its_header(self) -> None:
+        cases = {"---\ndescription: >\n  a b\n\n  c d\nname: x\n---\nbody words\n": 4,
+                 "---\ndescription: |+\n  a\n\n\n  b\n---\n": 2, "---\ndescription: >2-\n  a b c\n---\n": 3,
+                 "---\ndescription: >\n  a\n\nname: x\nmore: y z\n---\n": 1}
+        for text, words in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(B.description_words(text), words)
 
     def test_no_frontmatter_or_no_description_counts_nothing(self) -> None:
         self.assertEqual([B.description_words(t) for t in ("description: x y\n", "---\nname: a\n---\n")], [0, 0])

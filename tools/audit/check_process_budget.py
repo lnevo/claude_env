@@ -27,6 +27,10 @@ rule is skipped with a note, except under CI (GITHUB_ACTIONS set), where it fail
 is also skipped when the base has no baseline file (the rule starts with the commit that adds it). The merge base
 uses origin/main as last fetched; `make ready` fetches first. Skills are not one in, one out: a new skill costs
 every session only its description, which the fixed cap holds.
+
+From the old skill-words key: a baseline written before description-words fails to parse. Rename the key to
+description-words and set its value to today's count (with it set to 1, the FAIL line names the count); keep
+start and process-lines.
 """
 from __future__ import annotations
 
@@ -55,9 +59,10 @@ Kind = Literal["hooks", "agents", "checks", "ADRs"]
 KINDS: tuple[str, ...] = get_args(Kind)
 FIXED_TOTALS = ("description-words",)         # caps that do not fall by quarter
 DESCRIBED = re.compile(r"\.claude/skills/[^/]+/SKILL\.md|\.claude/agents/[^/]+\.md")
-# a frontmatter `description:` value, with any indented continuation lines (a folded YAML block)
-DESCRIPTION = re.compile(r"^description:[ \t]*(.*(?:\n[ \t]+.*)*)", re.M)
-BLOCK_MARKERS = (">", "|", ">-", "|-")
+# a frontmatter `description:` value, with its indented continuation lines and blank lines between them (a YAML
+# block); it ends at the next key or the end of the frontmatter
+DESCRIPTION = re.compile(r"^description:[ \t]*(.*(?:\n(?:[ \t]+.*|[ \t]*(?=\n)))*)", re.M)
+BLOCK_MARKER = re.compile(r"[>|][+-]?\d*[+-]?")    # a YAML block scalar's header: >, |-, >+, |2, >2- ...
 PROCESS_LINES = re.compile(r"(?:" + "|".join(re.escape(d) for d in PROCESS_DIRS) + r")/.+\.py")
 TESTS = re.compile(r"(?:.+/)?tests/.+")
 HOOK_SCRIPT = re.compile(r"\.claude/hooks/[^/\s\"']+\.py")
@@ -184,10 +189,11 @@ def present(root: Path, files: Iterable[str]) -> list[str]:
 
 
 def description_words(text: str) -> int:
-    """The words of the frontmatter `description` (a YAML block marker such as `>` not counted); 0 with none."""
+    """The words of the frontmatter `description` (a YAML block header such as `>` or `|+` not counted); 0 with
+    none."""
     front = FRONTMATTER.match(text)
     found = DESCRIPTION.search(front.group(1)) if front else None
-    return len([w for w in found.group(1).split() if w not in BLOCK_MARKERS]) if found else 0
+    return len([w for w in found.group(1).split() if not BLOCK_MARKER.fullmatch(w)]) if found else 0
 
 
 def totals(root: Path, files: Iterable[str]) -> dict[str, int]:
