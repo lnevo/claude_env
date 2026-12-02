@@ -14,7 +14,7 @@ A starting repo for projects that agents work on. It brings the working rules, g
 | Ship, land, sync and triage scripts | [`tools/agent/`](tools/agent/) |
 | Every check, run the same way locally and in CI | `tools/check.sh` |
 | CI's per-job table and failure annotations on the run page | [`tools/ci/job_summary.py`](tools/ci/job_summary.py) |
-| Wiki: status entries, ADRs, project pages, not-pending | [`wiki/home.md`](wiki/home.md) |
+| Wiki: the Open work list, ADRs, project pages, not-pending | [`wiki/home.md`](wiki/home.md) |
 | Cursor mirror (optional) | [`.cursor/`](.cursor/) |
 
 `make` lists the shortcuts.
@@ -35,7 +35,7 @@ A starting repo for projects that agents work on. It brings the working rules, g
 4. Fill in `tools/agent/guard_config.json`: ask and block patterns, an optional forbidden-word fingerprint module, an optional live-lock flag and hosts, and `land_queue.dir` (`/tmp/<your-repo>-land-queue`, so two projects never share a queue; set the same folder in `main_guard.py`'s defaults). Then `WATCHED` and `CHECKS` in `.claude/hooks/check_after_edit.py`, and the worktree mirrors.
 5. Set the strict folders in `mypy.ini`, then run each ratchet with `--update` once to write its first baseline.
 6. Set the process budget's first caps from your own counts (`tools/audit/process_budget.json`, checked by `tools/audit/check_process_budget.py`). The caps on total skill words and process-code lines fall 10% each quarter. Skills, hooks, agents, check steps and ADRs are one in, one out. This template's process-lines start count was reset once, after the template's build, on the owner's ruling (2026-11-28).
-7. Write the first status entries under `wiki/status/` and ADR-001 (what the project is).
+7. Fill in the Open work list in `wiki/home.md` and write ADR-001 (what the project is).
 8. Protect `main` on GitHub: require pull requests, require the `check` job, disallow bypassing (the rule binds admins), and block force-pushes and deletion. Leave "require branches to be up to date" off: with it on, every merge sends each queued PR back to merge main in and rerun CI, and `make land` refuses a PR that fell behind. Instead `make land` checks `check` on the PR head and watches main's own run after each merge, and a lane runs `make sync-main` only when GitHub shows a conflict.
 9. Run `./tools/check.sh` and open a test PR to confirm that CI, the docs-only path, `make land` and the worktree sweep all work.
 
