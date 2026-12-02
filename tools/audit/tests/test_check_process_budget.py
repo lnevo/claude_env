@@ -128,8 +128,7 @@ class CountTest(unittest.TestCase):
         got = B.kind_files([".claude/skills/a/SKILL.md", ".claude/skills/a/ref.md", ".claude/skills/a/b/SKILL.md",
                             ".claude/hooks/guard.py", ".claude/agents/a.md", "wiki/decisions/ADR-001-x.md",
                             "wiki/decisions/ADR-000-template.md", "wiki/decisions/README.md"])
-        self.assertEqual(got, {"agents": {".claude/agents/a.md"},
-                               "ADRs": {"wiki/decisions/ADR-001-x.md"}})
+        self.assertEqual(got, {"agents": {".claude/agents/a.md"}})
 
     def test_hooks_are_the_scripts_hook_commands_run(self) -> None:
         commands = B.settings_commands(SETTINGS.format('"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py"'), "x")

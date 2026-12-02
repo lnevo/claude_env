@@ -25,7 +25,7 @@
 5. **Who works on what:** `make orient` prints the merge queue's coordinator, claims, worktrees in progress (commits not on `origin/main`, or locked by a running session) and open PRs. A claim is one line under the `Status:` line of an active `wiki/projects/` page: `Claimed: <branch>, <absolute worktree path>, since YYYY-MM-DD HH:MM`. `orient.py claim <page>` writes it and `unclaim` removes it in the commit that ends the work, so `main` never carries one.
 6. **Ship and merge:** `make ready` opens the PR. Beside other sessions, merge through the queue: `make land PR=N`, `make land-status`, `make land-wait PR=N`. A lane merges `origin/main` into its own branch with `make sync-main`.
 7. **Close-out:** [`/done`](../.claude/commands/done.md).
-8. Update `wiki/` when a decision changes. A decision goes in its ADR; work goes in its project page and the Open work list in `wiki/home.md`. There are no status entries and no status log (owner, 2026-12-02): each entry either restated its ADR or doc or held a fact that belongs on a page, and one list is read in one place. History is `git log` and the PRs.
+8. Update `wiki/` when a decision changes. A decision goes in its ADR; work goes in its project page and the Open work list in `wiki/home.md`. There are no status entries and no status log ([ADR-001](decisions/ADR-001-open-work-list.md)): each entry either restated its ADR or doc or held a fact that belongs on a page, and one list is read in one place. History is `git log` and the PRs.
 
 ## Where agent instructions live
 
