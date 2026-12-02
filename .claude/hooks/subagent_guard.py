@@ -36,12 +36,13 @@ blocks the command when it stands in the program word or in a command the guard 
 (EXPANSION_GUARDED, the interpreters and the blocked programs). Quoted `'$x'` and escaped `\\$x` are plain text. In
 a line that names IFS anywhere (it may change how a value splits), every unquoted expansion is unresolved. A line
 that may set a name it does not write out (computed_name: a setter's name operand that holds an expansion, as in
-`read "$(printf I)FS"`, `declare -n`, arithmetic beside an expansion, `source`) resolves no name at all. A name the
+`read "$(printf I)FS"`, `declare -n`, arithmetic that reads a value the line does not write out) resolves no name
+at all; after a `source` or `.`, the commands that follow resolve none. A name the
 line uses as `$c[`, `$c:` or `$c(` (zsh reads a subscript or modifier there) is unresolved, and so are zsh's `$=c`,
 `$~c`, `$^c` and `$+c`, REPLY, MAPFILE, OPTARG and OPTIND in a line that runs the builtin that sets them (IMPLICIT,
 matched on the parsed name too, so `re""ad` counts), and the match names in a line that matches a regex
-(MATCH_NAMES). A shell or interpreter that reads code from a pipe, a file or `<(...)` is blocked; a heredoc or
-herestring it reads is checked. `hash -p` and `hash NAME=` are blocked.
+(MATCH_NAMES). A shell, interpreter or `source` that reads code from a pipe, a file, stdin or `<(...)` is blocked;
+a heredoc or herestring a shell or interpreter reads is checked. `hash -p` and `hash NAME=` are blocked.
 `git -c key=value` and `--config-env` pass only with a key in GIT_SAFE_KEY. A line that sets one of
 GIT_RUNNING_ENV and runs git, gh, make or ready.py is blocked.
 
@@ -131,12 +132,14 @@ MATCH_NAMES = ("BASH_REMATCH", "MATCH", "match", "MBEGIN", "MEND", "mbegin", "me
 # Builtins that take a variable's name as an operand; one whose name is not written out may set any name, IFS too.
 NAME_SETTERS = SETS_VARIABLES | {"read", "mapfile", "readarray", "getopts", "printf", "print", "let", "integer",
                                  "float", "private"}
-# Arithmetic: it sets any name a value it reads spells (`v=$x$y; (( v ))` with x=I and y=FS=7 sets IFS), so in a
-# line with an expansion it may set any name. ((, $[, let, [[ -eq and kin, -i and zsh's integer, subscripts and
-# ${s:offset}.
-ARITHMETIC = re.compile(r"\(\(|\$\[|\blet\b|\s-(eq|ne|lt|le|gt|ge)\s|\b(declare|typeset|local|export|readonly)\s+-[A-Za-z]*i|\b(integer|float)\b|\w\[|\$\{[^}]*:")
+# Arithmetic evaluates the value of a name it reads as an expression, so `v=$x$y; (( v ))` with x=I and y=FS=7 sets
+# IFS. Its texts: ((...)) and $((...)) outside single quotes, [[ ]] with -eq and kin, and the words of these commands.
+ARITHMETIC_COMMANDS = {"let", "integer", "float"}
+ARITHMETIC_TEXT = re.compile(r"\(\((.*?)\)\)|\[\[(.*?\s-(?:eq|ne|lt|le|gt|ge)\s.*?)\]\]", re.S)
+GLUED = re.compile(r"\$\{?\w+\}?\w|\w\$")         # an expansion that joins a name: ${x}FS
 QUOTES = str.maketrans("", "", "'\"\\")
 MAX_COMBINATIONS = 256      # value combinations one command is checked with
+SOURCES = {"source", "."}
 EXPANSION_GUARDED = {"git", "gh", "make", "ssh", "scp", "rsync", "source", "."}
 REMOTE_TEXT = re.compile(r"[A-Za-z0-9_./~:,@+* \t;|-]+")
 # Programs a subagent may run on a remote host. None of them can write a file or run another program.
@@ -341,15 +344,42 @@ def implicit_names(command: str, parsed: list[SimpleCommand]) -> set[str]:
     return found
 
 
+def unknown_values(parsed: list[SimpleCommand]) -> set[str]:
+    """The names the line gives a value it does not write out: an assignment with an expansion (other than a whole
+    `$((...))`, which is a number), a name read, mapfile, getopts or printf -v sets, a loop over words that expand."""
+    found = {loop.name for cmd in parsed for loop in cmd.loops if loop.words is None}
+    for cmd in parsed:
+        for name, value in [*cmd.assigned.items(), *set_here(cmd)]:
+            plain = value.translate(shell_parse.UNMARK)
+            if re.search(r"[$`]", plain) and not re.fullmatch(r"\$\(\([^()]*\)\)", plain):
+                found.add(name)
+        head = program_word(cmd)
+        if head in ("read", "mapfile", "readarray", "getopts", "printf", "print"):
+            found.update(w for w in shell_parse.operands(list(cmd.words[1:]))[0] if NAME.fullmatch(w))
+            found.update(w[2:] for w in cmd.words[1:] if w.startswith("-v") and NAME.fullmatch(w[2:]))
+    return found
+
+
+def arithmetic_sets(command: str, parsed: list[SimpleCommand]) -> bool:
+    """True when arithmetic in the line may set a name it does not write out: its text holds a command
+    substitution, an expansion joined to a name (`${x}FS`), or a name whose value the line does not write out."""
+    plain = re.sub(r"'[^']*'", "", command.translate(shell_parse.UNMARK))
+    texts = [m[1] or m[2] for m in ARITHMETIC_TEXT.finditer(plain)]
+    texts += [" ".join(w.translate(shell_parse.UNMARK) for w in cmd.words[1:])
+              for cmd in parsed if program_word(cmd) in ARITHMETIC_COMMANDS]
+    if not texts:
+        return False
+    unknown = unknown_values(parsed)
+    return any("$(" in text or "`" in text or GLUED.search(text) or set(NAME.findall(text)) & unknown
+               for text in texts)
+
+
 def computed_name(command: str, parsed: list[SimpleCommand]) -> bool:
     """True when the line may set a name it does not write out: a NAME_SETTERS operand that is not a written-out
     name (`read "$(printf I)FS"`, `printf -v $'\\x63'`, `export ${x}FS=x`), a nameref (`declare -n`), or arithmetic
-    in a line with an expansion."""
-    plain = command.translate(shell_parse.UNMARK)
-    if ARITHMETIC.search(plain) and re.search(r"[$`]", plain):
+    that may (arithmetic_sets). A `source` inside a loop counts too: the next round runs after it."""
+    if arithmetic_sets(command, parsed) or any(program_word(c) in SOURCES and c.loops for c in parsed):
         return True
-    if any(program_word(cmd) in ("source", ".") for cmd in parsed):
-        return True                                 # the file it reads may set any name
     for cmd in parsed:
         head = program_word(cmd)
         if head not in NAME_SETTERS:
@@ -522,6 +552,27 @@ def configure(config: dict) -> None:
     SSH_READ_ONLY = bool(sub.get("ssh_read_only", True))
 
 
+# Interpreter options that take the next word as a value, and those that give the code or run none.
+INTERPRETER_VALUES = {"-W", "-X", "-r", "--require", "-I", "--import"}
+INTERPRETER_CODE = {"--eval", "--print", "--version", "--help", "--test", "--check"}
+
+
+def reads_stdin(args: list[str]) -> bool:
+    """For an interpreter other than a shell: True when its arguments name no script, no module and no code, so
+    it runs what it reads on stdin (`python3 -u -`, `python3 -W ignore`)."""
+    words = shell_parse.operands(args)[0]
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in shell_parse.STDIN_PATHS:
+            return True
+        if not word.startswith("-") or word in INTERPRETER_CODE or \
+                not word.startswith("--") and set(word[1:]) & set("cmeEpVh"):
+            return False
+        i += 2 if word in INTERPRETER_VALUES else 1
+    return True
+
+
 def check_command(cmd: SimpleCommand) -> str:
     """'' when one command (shell_parse.py has removed its wrappers) is allowed, else why not."""
     if not cmd.words:
@@ -545,9 +596,11 @@ def check_command(cmd: SimpleCommand) -> str:
         remote, wrong = remote_command(args)
         wrong = wrong or read_only_problem(remote)
         return f"ssh is for read-only commands only ({wrong}): {shlex.join(words)}" if wrong else ""
-    script, here, _redirected = shell_parse.operands(args)
-    if INTERPRETER.fullmatch(program) and not cmd.stdin.strip() and (
-            program in SHELLS or not here and (not script or script[0] in shell_parse.STDIN_PATHS)):
+    script, here, redirected = shell_parse.operands(args)
+    if program in SOURCES and (redirected or not script or script[0] in shell_parse.STDIN_PATHS):
+        return f"{program} reads code from a pipe or stdin the guard cannot see; write the command out"
+    if INTERPRETER.fullmatch(program) and not cmd.stdin.strip() and not here and (cmd.input_unseen or redirected) \
+            and (program in SHELLS or reads_stdin(args)):
         return f"{program} reads code from a pipe or file the guard cannot see; write the command out"
     if program == "hash" and any(a.startswith("-") and "p" in a or "=" in a for a in args):
         return f"hash gives a program a name the guard cannot follow: {shlex.join(words)}"
@@ -595,6 +648,9 @@ def problem(command: str) -> str:
     runs_git, git_env = "", ""
     for marked in parsed:
         each = combinations(command, marked, variables, None if anything else implicit)
+        if program_word(marked) in SOURCES:
+            anything = ifs = True           # the file it reads may set any name the commands after it use
+            variables.clear()
         if not each:
             return f"too many loop combinations: the guard cannot resolve over {MAX_COMBINATIONS}; split the loop"
         for scope in each:

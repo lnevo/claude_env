@@ -3,6 +3,7 @@ ready and make sync-main, behind any wrapper, while searches for those words pas
 run; host names are fake. The config names the project's own publish and deploy scripts (CONFIG)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -470,6 +471,23 @@ class SubagentGuard(unittest.TestCase):
                 self.assertNotEqual(guard.problem(command), "")
         self.assertEqual(guard.problem("hash -r; hash"), "")
 
+    def test_review_false_positives_pass(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_review_fp")
+        guard.configure(CONFIG)
+        for command in ("command -v python3", "command -v node", "bash --version", "sh --version", "zsh --version",
+                        "python3", "node", "f=a.py; git diff -- $f; echo ${HOME:-/tmp}",
+                        "f=a.py; git diff -- $f; echo ${f:-none}", "d=tools; git -C $d log -1; [[ ${d:0:1} == t ]]",
+                        "f=a.py; git diff -- $f; [ $? -eq 0 ] && echo ok", "f=a.py; git log -1 -- $f; echo ${arr[0]}",
+                        "f=a.py; git log -1 -- $f; n=$((n+1))", 'f=a.py; make ready FILES="$f" MSG="fix: let it pass"',
+                        "n=0; ((n++)); f=a.py; git diff -- $f", "f=a.py; git diff -- $f; source .venv/bin/activate",
+                        "f=a.py; git diff -- $f; . ./env.sh"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+        # after source, the names the commands after it use are unresolved
+        for command in ("f=a.py; source ./env.sh; git diff -- $f", "for c in log; do source ./x.sh; git $c; done"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+
     def test_code_a_shell_reads_from_stdin_is_read_or_blocked(self) -> None:
         guard = load(SUBAGENT_GUARD, "subagent_guard_stdin_code")
         guard.configure(CONFIG)
@@ -478,6 +496,9 @@ class SubagentGuard(unittest.TestCase):
                         "printf 'g\\151t push' | bash", "printf 'g\\151t push' | bash -",
                         "printf 'g\\151t push' | bash /dev/stdin", "printf 'g\\151t push' | zsh -s",
                         "printf x | python3", "c=log; source <(printf '\\x63=push'); git $c",
+                        "printf x | python3 -u -", "printf x | python3 -I", "printf x | python3 -W ignore",
+                        "printf 'git push' | sh -s -- a", ". /dev/stdin <<< 'ls'", "source -",
+                        "printf 'git push' | xargs -0 bash -c",
                         "c=log; . ./env.sh; git $c"):
             with self.subTest(command=command):
                 self.assertNotEqual(guard.problem(command), "")
@@ -494,6 +515,18 @@ class SubagentGuard(unittest.TestCase):
                         "python3 tools/agent/orient.py", "gh pr diff 3", "for f in a b; do echo $f; done"):
             with self.subTest(command=command):
                 self.assertEqual(guard.problem(command), "")
+
+    def test_corpus_of_ordinary_lines_passes_and_bypasses_block(self) -> None:
+        """guard_corpus.json: lines a subagent runs every day (each passed before the guard learned the bypasses),
+        and lines that hide a git write. The write words are spelled pXsh and mXrge in the file."""
+        guard = load(SUBAGENT_GUARD, "subagent_guard_corpus")
+        guard.configure(CONFIG)
+        corpus = json.loads((Path(__file__).resolve().parent / "guard_corpus.json").read_text(encoding="utf-8"))
+        for key, blocks in (("pass", False), ("block", True)):
+            for line in corpus[key]:
+                command = line.replace("pXsh", "pu" + "sh").replace("mXrge", "mer" + "ge")
+                with self.subTest(command=command):
+                    self.assertEqual(bool(guard.problem(command)), blocks)
 
     def test_assignments_after_and_and_stay_unresolved(self) -> None:
         guard = load(SUBAGENT_GUARD, "subagent_guard_and")

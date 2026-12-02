@@ -121,8 +121,9 @@ class SimpleCommand:
     """One command a line runs. `words` starts with the program (empty for a line of assignments only);
     `assigned` holds the VAR=value words in front of it; `stdin` holds the heredoc bodies it reads;
     `from_input` is True when xargs or find adds words that the text does not show (such as `{}`); `sets_line` is
-    True when its assignments last for the rest of the line; `loops` holds the `for` loops around it, and
-    `reparsed` is True for a command from text a shell reads again (see the module text)."""
+    True when its assignments last for the rest of the line; `loops` holds the `for` loops around it;
+    `reparsed` is True for a command from text a shell reads again (see the module text); `input_unseen` is True
+    when its stdin comes from a pipe, or for a shell with no script, from a `<` file or `<(...)`."""
     words: tuple[str, ...]
     assigned: Mapping[str, str] = field(default_factory=dict)
     stdin: str = ""
@@ -130,6 +131,7 @@ class SimpleCommand:
     sets_line: bool = False
     reparsed: bool = False
     loops: tuple[Loop, ...] = ()
+    input_unseen: bool = False
 
 
 def base(word: str) -> str:
@@ -409,6 +411,16 @@ class _Scanner:
         return kept, self.subs
 
 
+def _option_words(words: list[str]) -> list[str]:
+    """The option words at the start of `words`, up to the first other word or `--`."""
+    found = []
+    for word in words:
+        if not word.startswith("-") or word in ("-", "--"):
+            break
+        found.append(word)
+    return found
+
+
 def _options(words: list[str], takes_value: frozenset[str]) -> list[str]:
     """`words` after a wrapper's options: a value option also drops its value; `--` ends the options."""
     while words and words[0].startswith("-") and words[0] != "-":
@@ -447,6 +459,8 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
     inline = _env_text(words[1:]) if head == "env" else _su_text(words[1:]) if head == "su" else None
     if inline is not None:
         return _again(inline, depth, rough, from_input, assigned)
+    if head == "command" and any(w in ("-v", "-V") for w in _option_words(words[1:])):
+        return [SimpleCommand(tuple(words), assigned, stdin, from_input)]       # a lookup: it runs nothing
     if head in WRAPPERS:
         rest = _options(words[1:], WRAPPERS[head])
         if head == "timeout" and rest:
@@ -464,21 +478,29 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
             return _unwrap(_options(rest[1:], RUNNERS[head]), assigned, from_input, stdin, depth + 1, rough)
     if head in SHELLS:
         rest = words[1:]
+        reads_stdin = exits = False
         while rest and rest[0].startswith(("-", "+")) and rest[0] not in ("-", "--"):
             opt = rest.pop(0)
             if opt in ("-o", "+o", "-O", "+O") and rest:
                 rest.pop(0)
             elif opt.startswith("-") and not opt.startswith("--") and "c" in opt[1:]:
                 inline = next((w for w in rest if not w.startswith("-")), "")
+                if not inline:                       # xargs bash -c: the text comes from its input
+                    return [SimpleCommand((words[0],), assigned, "", from_input, input_unseen=True)]
                 return _again(inline, depth, rough, from_input, assigned)
+            reads_stdin = reads_stdin or opt.startswith("-") and not opt.startswith("--") and "s" in opt[1:]
+            exits = exits or opt in ("--version", "--help")
         rest = rest[1:] if rest[:1] == ["--"] else rest
         script, here, redirected = operands(rest)
-        if script and script[0] not in STDIN_PATHS:
+        if script and script[0] not in STDIN_PATHS and not reads_stdin:
             return _unwrap(rest, assigned, from_input, stdin, depth + 1, rough)
-        # A shell with no script or -c text runs its stdin: a heredoc body or herestring. Code from a pipe, a file
-        # or `<(...)` is not in the line; the command gets no stdin, so a guard can tell it reads unseen code.
+        if exits and not script:
+            return []                                # bash --version prints and runs nothing
+        # A shell with no script or -c text (or with -s, whose words are its arguments) runs its stdin: a heredoc
+        # body or herestring. Code from a pipe, a file or `<(...)` is not in the line: the command gets
+        # input_unseen and no stdin, so a guard can tell it reads code it cannot see.
         code = "" if redirected else "\n".join(t for t in (stdin, *here) if t)
-        return [SimpleCommand((words[0],), assigned, code, from_input),
+        return [SimpleCommand((words[0],), assigned, code, from_input, input_unseen=redirected),
                 *(_again(code, depth, rough, from_input, assigned) if code else [])]
     found = [SimpleCommand(tuple(words), assigned, stdin, from_input)]
     if head == "find":
@@ -492,7 +514,7 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
 
 def operands(words: list[str]) -> tuple[list[str], list[str], bool]:
     """A command's words without its redirections: (the other words, the herestring texts, True when a `<`
-    redirect or a herestring the line does not write out feeds its stdin)."""
+    redirect, `<(...)` among them, feeds its stdin)."""
     kept: list[str] = []
     here: list[str] = []
     redirected = False
@@ -576,7 +598,9 @@ def _expand(text: str, depth: int, rough: bool, from_input: bool = False,
         found += [replace(c, loops=() if c.reparsed else loops + c.loops) for c in _expand(sub, depth + 1, rough)]
     for k, part in enumerate(parts):
         cmds = _unwrap(part.words, dict(assigned or {}), from_input, "\n".join(part.stdin), depth, rough)
-        found += [replace(c, loops=() if c.reparsed else blocks[k][1], sets_line=k in lasting) for c in cmds]
+        piped = rough or "|" in part.before.replace("||", "")
+        found += [replace(c, loops=() if c.reparsed else blocks[k][1], sets_line=k in lasting,
+                          input_unseen=c.input_unseen or piped) for c in cmds]
     return found
 
 
