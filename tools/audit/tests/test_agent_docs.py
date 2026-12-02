@@ -52,6 +52,10 @@ class PathsTest(RepoCase):
         self.assertEqual(D.problems(self.root), ["tools/AGENTS.md: broken link ../wiki/gone.md",
                                                  "tools/AGENTS.md: missing path tools/gone.py"])
 
+    def test_a_folder_skill_is_checked_like_a_top_level_one(self) -> None:
+        self.write("tools/sub/.claude/skills/s/SKILL.md", "---\ndescription: d\n---\nRun `tools/gone.py`.\n")
+        self.assertEqual(D.problems(self.root), ["tools/sub/.claude/skills/s/SKILL.md: missing path tools/gone.py"])
+
     def test_links_that_leave_the_repo(self) -> None:
         self.write(".claude/commands/done.md", "[x](../../../etc/passwd) and [y](/abs) and `../tools/x.py`\n")
         found = D.problems(self.root)
