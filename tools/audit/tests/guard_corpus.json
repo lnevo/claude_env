@@ -184,7 +184,11 @@
 "trap -p",
 "osascript -e 'do shell script \"git pXsh\"'",
 "awk 'BEGIN{system(\"git pXsh\")}'",
-"php -r 'system(\"git pXsh\");'"
+"php -r 'system(\"git pXsh\");'",
+"cat data.csv | python3 -I tools/x.py",
+"python3 -I tools/x.py < data.csv",
+"source .venv/bin/activate; for t in a b; do python3 tools/x.py \"$t\"; done",
+"source .venv/bin/activate && for t in a b; do python3 tools/x.py \"$t\"; done"
 ],
 "block": [
 "for f in $(git ls-files '*.py'); do python3 -m py_compile \"$f\"; done",
@@ -240,6 +244,9 @@
 "bash -O extglob -c 'git pXsh'",
 "bash +x <<< 'git pXsh'",
 "env -i bash <<< 'git pXsh'",
-"python3 -X dev - <<< 'import os; os.system(\"git pXsh\")'"
+"python3 -X dev - <<< 'import os; os.system(\"git pXsh\")'",
+"echo 'import os' | python3 -I -",
+"source ./env.sh; for t in pXsh; do git $t; done",
+"for c in log; do source ./env.sh; for t in a; do git $c $t; done; done"
 ]
 }
