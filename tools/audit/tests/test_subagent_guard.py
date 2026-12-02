@@ -3,6 +3,7 @@ ready and make sync-main, behind any wrapper, while searches for those words pas
 run; host names are fake. The config names the project's own publish and deploy scripts (CONFIG)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -405,6 +406,127 @@ class SubagentGuard(unittest.TestCase):
         for command in ("c=log; git ${c} -1", "declare F=log; git $F -1", "for c in log; do git ${c}; done"):
             with self.subTest(command=command):
                 self.assertEqual(guard.problem(command), "")
+
+    def test_builtins_spelled_with_quotes_still_set_their_names(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_spelled")
+        guard.configure(CONFIG)
+        for command in ('REPLY=log; re""ad <<< push; git $REPLY', "REPLY=log; re''ad <<< push; git $REPLY",
+                        "REPLY=log; r\\ead <<< push; git $REPLY", 'MAPFILE=log; "mapfile" <<< push; git $MAPFILE',
+                        "OPTARG=log; get''opts a: x -a push; git $OPTARG",
+                        "REPLY=log; trap 're\"\"ad <<< push' DEBUG; git $REPLY",
+                        # a name spelled with quotes is still the name it sets
+                        'pp=log; read -r p""p <<< push; git $pp', "c=log; echo ${c::=push}; git $c"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+
+    def test_regex_matches_set_their_match_names(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_rematch")
+        guard.configure(CONFIG)
+        for name in ("BASH_REMATCH", "MATCH", "match", "MBEGIN", "MEND", "mbegin", "mend"):
+            with self.subTest(name=name):
+                self.assertIn("cannot resolve", guard.problem(f"{name}=log; [[ push =~ p.* ]]; git ${name}"))
+        for command in ("match=log; [[ push = (#b)(p*) ]]; git $match", "MATCH=log; pcre_match p.* push; git $MATCH"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        self.assertEqual(guard.problem("MATCH=log; git $MATCH -1"), "")
+
+    def test_zsh_parameter_flags_are_unresolved(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_zsh_flags")
+        guard.configure(CONFIG)
+        for command in ("c=push; git $=c", "c=push; git $~c", "c=push; git $^c", "c=push; git $+c",
+                        "c=push; git $#c", 'c=push; git "$=c"', "c=push; git ${=c}", "c=push; git $==c"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        self.assertEqual(guard.problem("git log --format='$=c'"), "")
+
+    def test_a_name_the_line_does_not_write_out_may_set_any_name(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_computed")
+        guard.configure(CONFIG)
+        for command in (
+            'read -r "$(printf I)FS" <<< x; c=.xpush; git -C $c', 'printf -v "$(printf I)FS" x; c=.xpush; git -C $c',
+            'printf -v"$(printf I)FS" x; c=.xpush; git -C $c', 'mapfile -t "$(printf I)FS" <<< x; c=.xpush; git -C $c',
+            'readarray "$(printf I)FS" <<< x; c=.xpush; git -C $c',
+            'getopts a: "$(printf I)FS" -a x; c=.xpush; git -C $c', "x=I; let ${x}FS=1; c=.1push; git -C $c",
+            # any name, not only IFS: quoted expansions stay unresolved too
+            "c=log; read -r $'\\x63' <<< push; git \"$c\"", "c=log; printf -v $'\\x63' push; git \"$c\"",
+            "c=log; declare -n r=$'\\x63'; r=push; git $c", "for c in log; do read -r $'\\x63' <<< push; git $c; done",
+            # arithmetic sets a name a value spells
+            "x=I; y=FS=7; v=$x$y; (( n, v )); c=.7push; git -C $c", "x=I; (( ${x}FS = 1 )); c=.1push; git -C $c",
+            "x=I; y=FS=7; v=$x$y; [[ 1 -eq v ]]; c=.7push; git -C $c",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        for command in ('read -r x <<< "$HOME"; F=log; git $F -1', "read -r x; F=log; git $F -1",
+                        "printf '%s' \"$HOME\"; F=log; git $F -1", "mapfile -t lines < a.txt; F=log; git $F -1"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+
+    def test_program_names_the_line_hides_are_blocked(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_hidden_program")
+        guard.configure(CONFIG)
+        for command in ("noglob git push", "nocorrect git push", "- git push", "=git push", "noglob =git push",
+                        "arch -arm64 git push", "trap 'git push' EXIT; ls", "hash -p /usr/bin/git g; g push",
+                        "hash g=/usr/bin/git; g push"):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.problem(command), "")
+        self.assertEqual(guard.problem("hash -r; hash"), "")
+
+    def test_review_false_positives_pass(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_review_fp")
+        guard.configure(CONFIG)
+        for command in ("command -v python3", "command -v node", "bash --version", "sh --version", "zsh --version",
+                        "python3", "node", "f=a.py; git diff -- $f; echo ${HOME:-/tmp}",
+                        "f=a.py; git diff -- $f; echo ${f:-none}", "d=tools; git -C $d log -1; [[ ${d:0:1} == t ]]",
+                        "f=a.py; git diff -- $f; [ $? -eq 0 ] && echo ok", "f=a.py; git log -1 -- $f; echo ${arr[0]}",
+                        "f=a.py; git log -1 -- $f; n=$((n+1))", 'f=a.py; make ready FILES="$f" MSG="fix: let it pass"',
+                        "n=0; ((n++)); f=a.py; git diff -- $f", "f=a.py; git diff -- $f; source .venv/bin/activate",
+                        "f=a.py; git diff -- $f; . ./env.sh"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+        # after source, the names the commands after it use are unresolved
+        for command in ("f=a.py; source ./env.sh; git diff -- $f", "for c in log; do source ./x.sh; git $c; done"):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+
+    def test_code_a_shell_reads_from_stdin_is_read_or_blocked(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_stdin_code")
+        guard.configure(CONFIG)
+        for command in ("bash <<< 'git push'", "zsh <<<'git push'", "python3 <<< 'import os; os.system(\"git push\")'",
+                        "bash < <(printf 'g\\x69t push')", "bash <(printf 'g\\x69t push')",
+                        "printf 'g\\151t push' | bash", "printf 'g\\151t push' | bash -",
+                        "printf 'g\\151t push' | bash /dev/stdin", "printf 'g\\151t push' | zsh -s",
+                        "printf x | python3", "c=log; source <(printf '\\x63=push'); git $c",
+                        "printf x | python3 -u -", "printf x | python3 -I", "printf x | python3 -W ignore",
+                        "printf 'git push' | sh -s -- a", ". /dev/stdin <<< 'ls'", "source -",
+                        "printf 'git push' | xargs -0 bash -c",
+                        "c=log; . ./env.sh; git $c"):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.problem(command), "")
+        for command in ("bash <<EOF\nls\nEOF", "python3 - <<EOF\nprint(1)\nEOF", "python3 -V", "bash tools/check.sh",
+                        "bash -c ls", "grep x <<< 'a<<b'", "diff <(git log -1) <(git log -2)",
+                        "source .venv/bin/activate; python3 -m unittest"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+
+    def test_common_read_only_lines_pass(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_read_only")
+        guard.configure(CONFIG)
+        for command in ("make orient", "git status", "git log --oneline", "git diff", "grep -rn read .",
+                        "python3 tools/agent/orient.py", "gh pr diff 3", "for f in a b; do echo $f; done"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+
+    def test_corpus_of_ordinary_lines_passes_and_bypasses_block(self) -> None:
+        """guard_corpus.json: lines a subagent runs every day (each passed before the guard learned the bypasses),
+        and lines that hide a git write. The write words are spelled pXsh and mXrge in the file."""
+        guard = load(SUBAGENT_GUARD, "subagent_guard_corpus")
+        guard.configure(CONFIG)
+        corpus = json.loads((Path(__file__).resolve().parent / "guard_corpus.json").read_text(encoding="utf-8"))
+        for key, blocks in (("pass", False), ("block", True)):
+            for line in corpus[key]:
+                command = line.replace("pXsh", "pu" + "sh").replace("mXrge", "mer" + "ge")
+                with self.subTest(command=command):
+                    self.assertEqual(bool(guard.problem(command)), blocks)
 
     def test_assignments_after_and_and_stay_unresolved(self) -> None:
         guard = load(SUBAGENT_GUARD, "subagent_guard_and")

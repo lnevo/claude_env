@@ -4,8 +4,8 @@ main_guard.py and subagent_guard.py both read commands through this module, so t
 `simple_commands` finds every command a line runs: the parts between `;`, `&&`, `||`, `|`, `&`, newlines and
 subshell parentheses; the text of `$(...)`, backticks and `<(...)`, nested too; heredoc bodies; a shell's `-c`
 text; `find -exec`; and the command behind a wrapper (env, nohup, time, timeout, sudo, nice, exec, command,
-xargs, watch, eval and others in WRAPPERS) or a keyword (if, then, do, while, until, `!`, `{`). Each command
-comes back with its program first and the VAR=value words in front of it apart.
+xargs, watch, eval, trap, zsh's noglob and others in WRAPPERS and LINE_WRAPPERS) or a keyword (if, then, do,
+while, until, `!`, `{`). Each command comes back with its program first and the VAR=value words in front of it apart.
 
 It never runs anything and never expands variables. `#` never starts a comment, so text after it is read as
 commands. A `case` pattern's `)` splits the line as a subshell's does, so the pattern word reads as a command of
@@ -73,12 +73,15 @@ WRAPPERS: dict[str, frozenset[str]] = {
     "caffeinate": frozenset({"-t", "-w"}),
     "uvx": frozenset({"--with", "--from", "--python", "-p", "--index", "--index-url"}),
     "npx": frozenset({"-p", "--package"}),
+    "noglob": frozenset(), "nocorrect": frozenset(), "-": frozenset(),     # zsh's precommand modifiers
+    "arch": frozenset({"-arch", "-d", "-e"}),                               # macOS: runs the program for an arch
 }
 # Wrappers whose words after the options are joined into one command line, as `sh -c` would read it.
 LINE_WRAPPERS: dict[str, frozenset[str]] = {
     "watch": frozenset({"-n", "--interval"}),
     "eval": frozenset(),
     "parallel": frozenset({"-j", "--jobs", "-S", "--sshlogin", "-N", "-n", "-L", "-I", "--max-args"}),
+    "trap": frozenset(),        # its action runs later (DEBUG: before each command); the signal names read as words
 }
 # Launchers that run a command after their subcommand: uv run, poetry run, pdm run, pipx run.
 RUNNERS: dict[str, frozenset[str]] = {
@@ -86,6 +89,7 @@ RUNNERS: dict[str, frozenset[str]] = {
                      "--extra", "--group", "--env-file", "--index", "--index-url", "-w"}),
     "poetry": frozenset(), "pdm": frozenset(), "pipx": frozenset({"--spec", "--python"}),
 }
+STDIN_PATHS = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}      # a shell given one reads its stdin
 FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 FLOCK_VALUE = frozenset({"-w", "--timeout", "-E", "--conflict-exit-code"})
 # A redirection word: its operator, then its target joined (2>/dev/null, 2>&1, <f) or in the next word (> f).
@@ -117,8 +121,9 @@ class SimpleCommand:
     """One command a line runs. `words` starts with the program (empty for a line of assignments only);
     `assigned` holds the VAR=value words in front of it; `stdin` holds the heredoc bodies it reads;
     `from_input` is True when xargs or find adds words that the text does not show (such as `{}`); `sets_line` is
-    True when its assignments last for the rest of the line; `loops` holds the `for` loops around it, and
-    `reparsed` is True for a command from text a shell reads again (see the module text)."""
+    True when its assignments last for the rest of the line; `loops` holds the `for` loops around it;
+    `reparsed` is True for a command from text a shell reads again (see the module text); `input_unseen` is True
+    when its stdin comes from a pipe, or for a shell with no script, from a `<` file or `<(...)`."""
     words: tuple[str, ...]
     assigned: Mapping[str, str] = field(default_factory=dict)
     stdin: str = ""
@@ -126,11 +131,12 @@ class SimpleCommand:
     sets_line: bool = False
     reparsed: bool = False
     loops: tuple[Loop, ...] = ()
+    input_unseen: bool = False
 
 
 def base(word: str) -> str:
-    """The program name of a word that may be a path."""
-    return re.split(r"[/\\]", word)[-1]
+    """The program name of a word that may be a path. A leading `=` goes: zsh runs `=git` as the path of git."""
+    return re.split(r"[/\\]", word.removeprefix("="))[-1]
 
 
 @dataclass
@@ -232,7 +238,9 @@ def _match_paren(text: str, i: int) -> int:
             j = _skip_double(text, j)
         elif c == "`":
             j = _skip_backtick(text, j)
-        elif text.startswith("<<", j) and not text.startswith("<<<", j):
+        elif text.startswith("<<<", j):
+            j += 3                                  # a herestring: its last `<` starts no heredoc
+        elif text.startswith("<<", j):
             delimiter, strip, _expands, j = _heredoc_op(text, j)
             pending.append((delimiter, strip))
         elif c == "\n" and pending:
@@ -375,7 +383,10 @@ class _Scanner:
                 i += 1
             elif text.startswith(("$(", "<(", ">("), i):
                 i = self.substitution(i, i + 1)
-            elif text.startswith("<<", i) and not text.startswith("<<<", i):
+            elif text.startswith("<<<", i):
+                self.add("<<<")                 # a herestring: its last `<` starts no heredoc
+                i += 3
+            elif text.startswith("<<", i):
                 self.end_word()
                 delimiter, strip, expands, i = _heredoc_op(text, i)
                 self.pending.append(_Heredoc(delimiter, strip, expands, self.parts[-1]))
@@ -398,6 +409,16 @@ class _Scanner:
         if kept:
             kept[-1].after = self.seps
         return kept, self.subs
+
+
+def _option_words(words: list[str]) -> list[str]:
+    """The option words at the start of `words`, up to the first other word or `--`."""
+    found = []
+    for word in words:
+        if not word.startswith("-") or word in ("-", "--"):
+            break
+        found.append(word)
+    return found
 
 
 def _options(words: list[str], takes_value: frozenset[str]) -> list[str]:
@@ -438,6 +459,8 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
     inline = _env_text(words[1:]) if head == "env" else _su_text(words[1:]) if head == "su" else None
     if inline is not None:
         return _again(inline, depth, rough, from_input, assigned)
+    if head == "command" and any(w in ("-v", "-V") for w in _option_words(words[1:])):
+        return [SimpleCommand(tuple(words), assigned, stdin, from_input)]       # a lookup: it runs nothing
     if head in WRAPPERS:
         rest = _options(words[1:], WRAPPERS[head])
         if head == "timeout" and rest:
@@ -455,19 +478,30 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
             return _unwrap(_options(rest[1:], RUNNERS[head]), assigned, from_input, stdin, depth + 1, rough)
     if head in SHELLS:
         rest = words[1:]
+        reads_stdin = exits = False
         while rest and rest[0].startswith(("-", "+")) and rest[0] not in ("-", "--"):
             opt = rest.pop(0)
             if opt in ("-o", "+o", "-O", "+O") and rest:
                 rest.pop(0)
             elif opt.startswith("-") and not opt.startswith("--") and "c" in opt[1:]:
                 inline = next((w for w in rest if not w.startswith("-")), "")
+                if not inline:                       # xargs bash -c: the text comes from its input
+                    return [SimpleCommand((words[0],), assigned, "", from_input, input_unseen=True)]
                 return _again(inline, depth, rough, from_input, assigned)
+            reads_stdin = reads_stdin or opt.startswith("-") and not opt.startswith("--") and "s" in opt[1:]
+            exits = exits or opt in ("--version", "--help")
         rest = rest[1:] if rest[:1] == ["--"] else rest
-        if rest:
+        script, here, redirected = operands(rest)
+        if script and script[0] not in STDIN_PATHS and not reads_stdin:
             return _unwrap(rest, assigned, from_input, stdin, depth + 1, rough)
-        # a shell with no script or -c text runs its heredoc body
-        return [SimpleCommand((words[0],), assigned, stdin, from_input),
-                *(_again(stdin, depth, rough, from_input, assigned) if stdin else [])]
+        if exits and not script:
+            return []                                # bash --version prints and runs nothing
+        # A shell with no script or -c text (or with -s, whose words are its arguments) runs its stdin: a heredoc
+        # body or herestring. Code from a pipe, a file or `<(...)` is not in the line: the command gets
+        # input_unseen and no stdin, so a guard can tell it reads code it cannot see.
+        code = "" if redirected else "\n".join(t for t in (stdin, *here) if t)
+        return [SimpleCommand((words[0],), assigned, code, from_input, input_unseen=redirected),
+                *(_again(code, depth, rough, from_input, assigned) if code else [])]
     found = [SimpleCommand(tuple(words), assigned, stdin, from_input)]
     if head == "find":
         for i, word in enumerate(words):
@@ -476,6 +510,27 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
                 inner = inner[:next((k for k, w in enumerate(inner) if w in (";", "+", "\\;")), len(inner))]
                 found += _unwrap(inner, {}, True, "", depth + 1, rough)
     return found
+
+
+def operands(words: list[str]) -> tuple[list[str], list[str], bool]:
+    """A command's words without its redirections: (the other words, the herestring texts, True when a `<`
+    redirect, `<(...)` among them, feeds its stdin)."""
+    kept: list[str] = []
+    here: list[str] = []
+    redirected = False
+    words = list(words)
+    while words:
+        word = words.pop(0)
+        redirect = REDIRECT.fullmatch(word)
+        if redirect is None:
+            kept.append(word)
+            continue
+        target = redirect.group(2) or (words.pop(0) if words else "")
+        if redirect.group(1) == "<<<":
+            here.append(target)
+        elif redirect.group(1) in ("<", "<&", "<>"):
+            redirected = True
+    return kept, here, redirected
 
 
 def _env_text(args: list[str]) -> str | None:
@@ -543,7 +598,9 @@ def _expand(text: str, depth: int, rough: bool, from_input: bool = False,
         found += [replace(c, loops=() if c.reparsed else loops + c.loops) for c in _expand(sub, depth + 1, rough)]
     for k, part in enumerate(parts):
         cmds = _unwrap(part.words, dict(assigned or {}), from_input, "\n".join(part.stdin), depth, rough)
-        found += [replace(c, loops=() if c.reparsed else blocks[k][1], sets_line=k in lasting) for c in cmds]
+        piped = rough or "|" in part.before.replace("||", "")
+        found += [replace(c, loops=() if c.reparsed else blocks[k][1], sets_line=k in lasting,
+                          input_unseen=c.input_unseen or piped) for c in cmds]
     return found
 
 
