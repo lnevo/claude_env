@@ -13,9 +13,6 @@ private/
 .claude/logs/
 .claude/progress/
 
-# Built, not committed
-wiki/STATUS.md
-
 # OS and editor
 .DS_Store
 .idea/

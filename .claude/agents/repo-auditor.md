@@ -14,7 +14,7 @@ hooks:
 
 Read-only: change no file, and leave no scratch output in the repo. Shell commands may only read.
 
-Read `wiki/home.md` and `wiki/STATUS.md` (`make status` builds it from `wiki/status/`) first, then the scope in your brief. Folders the brief leaves out stay out.
+Read `wiki/home.md` (active projects and Open work) first, then the scope in your brief. Folders the brief leaves out stay out.
 
 - Before calling something unused, search for it across scripts, the Makefile, CI, hooks and docs.
 - Verify every claim against the repo. A guess is not a finding.

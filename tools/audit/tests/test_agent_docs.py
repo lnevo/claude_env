@@ -106,9 +106,8 @@ class CellTest(RepoCase):
             "wiki/page.md:5: table cell 2 has 81 words (limit 80); move the detail to a section below the table "
             "and link it"])
 
-    def test_cell_at_limit_and_exempt_history_pass(self) -> None:
+    def test_cell_at_limit_and_archive_pass(self) -> None:
         self.write("wiki/page.md", self.table("w " * 80))
-        self.write("wiki/STATUS_LOG.md", self.table("w " * 200))
         self.write("wiki/archive/old.md", self.table("w " * 200))
         self.assertEqual(D.problems(self.root), [])
 

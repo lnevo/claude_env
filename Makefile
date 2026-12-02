@@ -1,6 +1,6 @@
 # Shortcuts. Each target calls a script; `make` with no target lists them.
 .DEFAULT_GOAL := help
-.PHONY: help wt wt-sweep orient status check static pre-commit docs-index ready land land-status land-wait sync-main triage friction
+.PHONY: help wt wt-sweep orient check static pre-commit docs-index ready land land-status land-wait sync-main triage friction
 
 help:  ## List the commands
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
@@ -14,9 +14,6 @@ wt-sweep:  ## Remove agent worktrees whose PR is merged
 
 orient:  ## Who works on what: claims, worktrees in progress, open PRs, overlapping files
 	@python3 tools/agent/orient.py
-
-status:  ## Build wiki/STATUS.md (gitignored) from the entry files in wiki/status/
-	@python3 tools/agent/status.py
 
 check:  ## Run every repo check
 	./tools/check.sh

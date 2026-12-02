@@ -26,7 +26,7 @@ def sh(*args: str, cwd: Path) -> None:
 
 class RuleTest(unittest.TestCase):
     def test_docs_paths(self) -> None:
-        for path in ("AGENTS.md", "README.md", "wiki/home.md", "wiki/status/now/x.md", "docs/a/b.md",
+        for path in ("AGENTS.md", "README.md", "wiki/home.md", "wiki/projects/x.md", "docs/a/b.md",
                      ".claude/skills/coordinate/SKILL.md", ".claude/agents/finding-verifier.md", "./wiki/x.md"):
             self.assertTrue(K.is_docs(path), path)
 

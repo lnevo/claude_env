@@ -102,7 +102,6 @@ hooks_path_set() {
 group static docs
 run agent-docs python3 tools/audit/check_agent_docs.py
 run tracked-policy python3 tools/audit/check_tracked_policy.py
-run status python3 tools/agent/status.py --check
 run process-budget python3 tools/audit/check_process_budget.py
 run_local hooks-path hooks_path_set
 

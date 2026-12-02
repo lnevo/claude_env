@@ -1,2 +1,0 @@
-# The status log is append-only: many branches add lines at once, so keep both sides instead of a conflict.
-wiki/STATUS_LOG.md merge=union
