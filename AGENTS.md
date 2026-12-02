@@ -16,6 +16,7 @@ Read [`wiki/home.md`](wiki/home.md) first. Chat is a scratchpad; decisions live 
 | Every check | `./tools/check.sh` before a PR |
 | Ship a lane | `make ready` (commit, checks, push, PR; never merges) |
 | Merge beside other sessions | `make land PR=N`, then `make land-wait PR=N` |
+| Status, ETAs, blockers | `make note`; the pages build with `make portal` ([`dashboard` skill](.claude/skills/dashboard/SKILL.md)) |
 | <PLACEHOLDER: the project's own rows> | <deploy, preview, integration test> |
 
 ## Close-out

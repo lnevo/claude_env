@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<title>Portal</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="shared/portal.css">
+<link rel="stylesheet" href="work/work.css">
+<style>
+/* Home: an instrument panel. Work: running projects as progress rings with a timeline strip, Next up (the lanes'
+   ETAs), deploy and CI lights. Now: merges, Claude and host load as big numbers over small charts, then Latest. */
+header.top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap;padding-block:22px 12px;border-bottom:1px solid var(--line)}
+.fresh{font-size:.8rem;color:var(--mute);text-align:right}
+main{display:grid;gap:18px;margin-top:18px}
+.areas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:18px}
+.area{display:grid;gap:12px;align-content:start}
+.area .top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.btn{font-family:var(--f-head);font-weight:600;text-decoration:none;color:var(--bg);background:var(--accent);padding:6px 14px;border-radius:4px}
+.g{display:grid;gap:2px;background:var(--panel2);border-radius:6px;padding:10px 12px;text-decoration:none;color:var(--fg);position:relative;overflow:hidden;border-left:3px solid var(--line)}
+.g:hover{outline:1px solid var(--accent)}
+.g.good{border-left-color:var(--good)} .g.warn{border-left-color:var(--warn)} .g.bad{border-left-color:var(--bad)} .g.run{border-left-color:var(--blue)}
+.g .k{font-family:var(--f-mono);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.g .v{font-family:var(--f-head);font-size:2.1rem;font-weight:700;line-height:1}
+.g .v small{font-size:.9rem;color:var(--mute);font-weight:500;margin-left:3px}
+.g .s{font-size:.74rem;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g svg{width:100%;height:34px;display:block}
+.g .ax{font-family:var(--f-mono);font-size:10.5px;fill:var(--mute)}
+.sp{fill:none;stroke:var(--blue);stroke-width:1.8} .spa{fill:var(--blue);opacity:.15}
+.bar{fill:var(--blue);opacity:.8} .bar.today{fill:var(--accent);opacity:1}
+.wide{grid-column:1/-1}
+.lights{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.light{display:flex;align-items:center;gap:6px;font-family:var(--f-mono);font-size:.78rem;color:var(--mute)}
+.light i{width:14px;height:14px;border-radius:50%;background:var(--line);box-shadow:inset 0 0 0 2px rgb(0 0 0 / .25)}
+.light.run i{background:var(--blue);box-shadow:0 0 8px var(--blue)} a.light{text-decoration:none}
+.light.good i{background:var(--good);box-shadow:0 0 8px var(--good)} .light.bad i{background:var(--bad);box-shadow:0 0 8px var(--bad)}
+.light b{color:var(--fg);font-weight:500}
+.proj{display:grid;grid-template-columns:54px minmax(0,1fr);gap:4px 12px;align-items:center;background:var(--panel2);border-radius:6px;padding:10px 12px;text-decoration:none;color:var(--fg);border-left:3px solid var(--blue)}
+.proj:hover{outline:1px solid var(--accent)}
+.proj .ring{grid-row:1/3}
+.proj .n{font-weight:600} .proj{overflow:hidden} .proj .s{font-size:.76rem;color:var(--mute)}
+.ring .bg{fill:none;stroke:var(--line);stroke-width:6} .ring .fg{fill:none;stroke:var(--blue);stroke-width:6;stroke-linecap:round} .ring text{font-family:var(--f-head);font-weight:700;font-size:15px;fill:var(--fg)}
+.strip{grid-column:1/-1} .strip svg{width:100%;height:16px;display:block}
+.lbl{font-family:var(--f-mono);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.latest .row{display:grid;grid-template-columns:6.4rem 5.2rem minmax(0,1fr);gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:.86rem;align-items:baseline}
+.latest .row:first-of-type{border-top:0}
+.latest .t{font-family:var(--f-mono);font-size:.76rem;color:var(--mute)} .latest a{color:var(--fg);text-decoration:none}
+footer a{margin-right:12px}
+#work{display:flex;flex-direction:column} #work #deploys{margin-top:auto;padding-top:6px}
+.gauges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+</style>
+<div class="wrap">
+  <nav class="portal" aria-label="Portal" id="portal"></nav>
+  <header class="top"><h1 id="name">Portal</h1><div class="fresh"><div id="fw"></div></div></header>
+  <main class="areas">
+    <section class="panel area" id="work">
+      <div class="top"><h2>Work</h2><a class="btn" href="work/">Projects</a></div>
+      <div id="projs" style="display:grid;gap:8px"></div>
+      <a class="g wide" href="work/" id="nextup"></a>
+      <div class="lights" id="deploys"></div>
+    </section>
+    <section class="panel area latest" id="now">
+      <div class="top"><h2>Now</h2><a class="btn" href="work/#activity">Activity</a></div>
+      <div class="gauges" id="gauges"></div>
+      <div class="lbl">Latest</div><div id="latest"></div>
+    </section>
+  </main>
+  <footer id="foot"></footer>
+</div>
+<script src="shared/portal.js"></script>
+<script src="work/projects.js"></script>
+<script>
+const {$,esc,short,hm,ms}=Portal;
+let W=null;
+function spark(vals){ const W=200,H=34, v=vals.map(x=>x==null?null:+x), ok=v.filter(x=>x!=null); if(!ok.length) return '<svg></svg>';
+  const max=Math.max(...ok)*1.1||1, X=i=>i*(W/(Math.max(1,v.length-1))), Y=x=>H-2-(x/max)*(H-6);
+  let d='',first=null; v.forEach((x,i)=>{if(x==null)return; d+=(d?'L':'M')+X(i)+','+Y(x); if(first==null)first=i;});
+  const a=d+`L${X(v.length-1)},${H}L${X(first)},${H}Z`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="spa" d="${a}"/><path class="sp" d="${d}"/></svg>`;}
+function bars(vals, cls, lastCls){ const W=200,H=34, max=Math.max(1,...vals), bw=W/vals.length;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${vals.map((x,i)=>`<rect class="${i===vals.length-1&&lastCls?lastCls:cls}" x="${i*bw+1}" y="${H-(x/max)*(H-2)}" width="${bw-2}" height="${(x/max)*(H-2)}"/>`).join('')}</svg>`;}
+const g=(cls,k,v,u,s,chart,href)=>`<a class="g ${cls}" href="${href}"><span class="k">${k}</span><span class="v">${v}<small>${u}</small></span>${chart||''}<span class="s">${s}</span></a>`;
+function ring(done,total){const r=21,c=2*Math.PI*r,f=total?done/total:0;
+  return `<svg class="ring" viewBox="0 0 54 54" width="54" height="54"><circle class="bg" cx="27" cy="27" r="${r}"/><circle class="fg" cx="27" cy="27" r="${r}" stroke-dasharray="${c*f} ${c}" transform="rotate(-90 27 27)"/><text x="27" y="32" text-anchor="middle">${done}/${total}</text></svg>`;}
+function strip(p,nowMs){ const pts=p.lanes.map(l=>({done:['done','merged'].includes(l.status),t:l.updated?ms(l.updated):null})).filter(q=>q.t);
+  if(!pts.length) return ''; const a=ms(p.timeline[0].at), z=Math.max(nowMs,...pts.map(q=>q.t)), X=t=>4+(t-a)/(z-a||1)*192;
+  return `<div class="strip"><svg viewBox="0 0 200 16" preserveAspectRatio="none" aria-hidden="true"><line x1="4" x2="196" y1="8" y2="8" stroke="var(--line)"/><line x1="${X(nowMs)}" x2="${X(nowMs)}" y1="1" y2="15" stroke="var(--fg)" stroke-dasharray="2 2" opacity=".6"/>${pts.map(q=>`<circle cx="${X(q.t)}" cy="8" r="3.2" fill="${q.done?'var(--blue)':'var(--panel)'}" stroke="var(--blue)" stroke-width="1.5"/>`).join('')}</svg></div>`;}
+function home(){ if(!W) return; Portal.use(W); Portal.freshness($('#fw'),W.built,'Built');
+  $('#name').textContent=W.repo&&W.repo.name?`${W.repo.name} portal`:'Portal';
+  const nowMs=ms(W.built), run=W.projects.filter(p=>p.status==='running'&&p.lanes.length);
+  $('#projs').innerHTML=run.slice(0,3).map(p=>{const s=Work.runSummary(p,W.built);return `<a class="proj" href="work/${Work.projectLink(p)}">${ring(s.done,s.lanes)}<span class="n">${esc(p.title)}</span><span class="s">running ${Work.dur(s.min)} · ${s.merges} merges</span>${strip(p,nowMs)}</a>`}).join('')||'<p class="note">Nothing running.</p>';
+  // merges per day, last 14 days
+  const days=[...Array(14)].map((_,i)=>{const d=new Date(nowMs-(13-i)*864e5);return d.toISOString().slice(0,10)});
+  const per=days.map(d=>W.merged.filter(m=>m.at.slice(0,10)===d).length);
+  const S=W.samples, cl=S.map(s=>(s.sessions||0)+(s.subagents||0)), ld=S.map(s=>s.cpus?Math.round(100*s.load1/s.cpus):null), last=S[S.length-1]||{};
+  const blocked=W.projects.flatMap(p=>p.lanes.filter(l=>l.status==='blocked'));
+  const pct=last.cpus?Math.round(100*last.load1/last.cpus):null;
+  $('#gauges').innerHTML=g('good','Merged today',W.merged_today,'PRs',`${W.merged.length} in 14 days`,bars(per,'bar','bar today'),'work/#activity')
+    +g(blocked.length||W.open_prs.length?'warn':'run','Claude now',last.sessions??'—','sessions',`${last.subagents??0} subagents · ${W.open_prs.length} open PRs${blocked.length?` · ${blocked.length} blocked`:''}`,spark(cl),'work/#activity')
+    +g((pct!=null&&pct>=100?'warn':'run')+' wide','Host load',pct??'—',pct==null?'':'%',`${last.cpus??'—'} cores · 1-minute load`,spark(ld),'work/');
+  const hosts=Object.keys(W.last_deploy||{});
+  const dep=h=>{const d=W.last_deploy[h];return `<span class="light ${+d.exit===0?'good':'bad'}" title="${esc(d.text||'')}"><i></i><b>${esc(h)}</b> ${Portal.ageText((nowMs-ms(d.at))/60000)}</span>`};
+  // main's last push run of the check workflow as one more light
+  const M=W.main, R=Portal.REPO, mcls=!M?'':M.status!=='completed'?'run':M.conclusion==='success'?'good':'bad';
+  const href=M&&M.url?M.url:R?R+'/actions':'';
+  const main=`<${href?`a href="${esc(href)}"${Portal.out(href)}`:'span'} class="light ${mcls}" title="${M?`main ${M.status==='completed'?M.conclusion:'running'} · ${M.commits_today??'—'} commits today · last run ${hm(M.at)} ${M.sha.slice(0,7)}`:'GitHub not read'}"><i></i><b>main</b> ${M&&M.median_min!=null?Math.round(M.median_min)+'m CI':'—'}</${href?'a':'span'}>`;
+  $('#deploys').innerHTML=(hosts.length?'<span class="lbl">Deploys</span>'+hosts.map(dep).join('')+'<span class="lbl" style="margin-left:8px">CI</span>':'<span class="lbl">CI</span>')+main;
+  nextUp(W,nowMs);
+  latest();
+}
+// Next up: every planned lane (not done, with an ETA) across running projects, on a short now-to-later axis; overdue left of now.
+function nextUp(W,nowMs){
+  const P=[]; W.projects.filter(p=>p.status==='running').forEach(p=>p.lanes.filter(l=>!['done','merged'].includes(l.status)&&l.eta).forEach(l=>{
+    const t=l.eta_at?ms(l.eta_at):Work.etaAt(l.eta,l.updated?ms(l.updated):nowMs); if(t==null) return;
+    P.push({t,p,l})}));
+  P.sort((a,b)=>a.t-b.t);
+  const el=$('#nextup');
+  if(!P.length){el.innerHTML='<span class="k">Next up</span><span class="s">No ETAs logged. A lane gets one with make note ETA=HH:MM.</span>';return}
+  const W2=440,H2=64, lo=Math.min(nowMs-30*60e3,P[0].t-15*60e3), hi=Math.max(nowMs+3*3600e3,P[P.length-1].t+30*60e3), X=t=>14+(t-lo)/(hi-lo)*(W2-28), ay=H2-18;
+  let g=`<line x1="14" x2="${W2-14}" y1="${ay}" y2="${ay}" stroke="var(--mute)"/><line x1="${X(nowMs)}" x2="${X(nowMs)}" y1="6" y2="${ay+4}" stroke="var(--fg)" stroke-dasharray="3 3" opacity=".7"/><text x="${X(nowMs)+4}" y="${ay+13}" class="ax">now</text>`;
+  const used=[];
+  P.forEach(q=>{const x=X(q.t), late=q.t<nowMs, lab=`${q.l.short||q.l.id} ${String(new Date(q.t).getHours()).padStart(2,'0')}:${String(new Date(q.t).getMinutes()).padStart(2,'0')}`, w=lab.length*6.4;
+    let lv=0; while(used.some(([a,b,l])=>l===lv&&!(x+w<a||x>b))&&lv<2) lv++; used.push([x,x+w,lv]);
+    g+=`<g><title>${esc(q.p.title)} · ${esc(q.l.id)} · ${late?'overdue, ETA':'ETA'} ${esc(q.l.eta)} · ${esc(q.l.text||'')}</title><line x1="${x}" x2="${x}" y1="${ay-24+lv*10}" y2="${ay}" stroke="var(--line)"/><circle cx="${x}" cy="${ay}" r="5" fill="var(--panel2)" stroke="${late?'var(--warn)':'var(--blue)'}" stroke-width="2"/><text x="${x+3}" y="${ay-26+lv*10}" class="ax" style="fill:${late?'var(--warn)':'var(--fg)'}">${esc(lab)}</text></g>`});
+  el.innerHTML=`<span class="k">Next up · ${P.length} planned${P.some(q=>q.t<nowMs)?` · ${P.filter(q=>q.t<nowMs).length} overdue`:''}</span><svg viewBox="0 0 ${W2} ${H2}" style="height:auto" role="img" aria-label="${P.length} planned lanes by ETA">${g}</svg>`;
+  el.className='g wide '+(P.some(q=>q.t<nowMs)?'warn':'run');
+}
+function latest(){ const E=[];
+  W.projects.forEach(p=>p.timeline.filter(e=>e.kind==='merge').forEach(e=>E.push({t:e.at,k:e.kind,text:`${e.pr?'#'+e.pr+' ':''}${p.title}`,h:'work/'+Work.projectLink(p)})));
+  W.deploys.forEach(e=>E.push({t:e.at,k:'deploy',text:e.text||e.host||'',h:'work/#activity'}));
+  E.sort((a,b)=>ms(b.t)-ms(a.t));
+  $('#latest').innerHTML=E.slice(0,5).map(e=>`<div class="row"><span class="t">${esc(short(e.t.slice(0,10)))} ${esc(hm(e.t))}</span><span class="lbl">${esc(e.k)}</span><a href="${esc(e.h)}">${esc(e.text)}</a></div>`).join('')||'<p class="note">No merges or deploys logged yet.</p>';}
+Portal.bar($('#portal'),'home');
+$('#foot').innerHTML='From the event log, GitHub and <span class="mono">wiki/projects/</span>; built by <span class="mono">tools/status/build.py</span>. Read-only.';
+Portal.every(async()=>{W=await Portal.data('work');home()},e=>Portal.fail($('#projs'),'The work data',e));
+</script>

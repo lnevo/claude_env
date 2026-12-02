@@ -1,13 +1,24 @@
 # Shortcuts. Each target calls a script; `make` with no target lists them.
 .DEFAULT_GOAL := help
 .PHONY: help wt wt-sweep orient check static pre-commit docs-index ready land land-status land-wait sync-main triage friction
+.PHONY: note portal portal-serve
 
 help:  ## List the commands
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
 
-wt:  ## Start a task in its own worktree: make wt TOPIC=short-topic [AGENT=claude]
+wt:  ## Start a task in its own worktree: make wt TOPIC=short-topic [AGENT=claude] [PROJECT=<wiki/projects page> LANE=<id>]
 	@test -n "$(TOPIC)" || { echo 'make wt: set TOPIC=short-topic' >&2; exit 2; }
-	@python3 tools/agent/worktrees.py new $(TOPIC) --agent $(or $(AGENT),claude)
+	@python3 tools/agent/worktrees.py new $(TOPIC) --agent $(or $(AGENT),claude) $${PROJECT:+--project "$$PROJECT"} $${LANE:+--lane "$$LANE"}
+
+note:  ## Put an ETA, blocker or ruling on the status portal: make note TEXT="..." [PROJECT=<page> LANE=<id> ETA=HH:MM BLOCKED="waits on ..."]
+	@test -n "$$TEXT" || { echo 'make note: set TEXT="..."' >&2; exit 2; }
+	@python3 tools/agent/events.py note "$$TEXT" $${PROJECT:+"project=$$PROJECT"} $${LANE:+"lane=$$LANE"} $${ETA:+"eta=$$ETA"} $${BLOCKED:+"blocker=$$BLOCKED"}  # values reach the shell through the environment, never re-parsed
+
+portal:  ## Build the status portal into ~/.cache/<repo>/status-site (or OUT=dir); publishes only when CLAUDE_PORTAL_PUBLISH is set
+	@python3 tools/status/build.py $${OUT:+"$$OUT"}
+
+portal-serve:  ## Serve the built portal on 127.0.0.1 only: make portal-serve [OUT=dir] [PORT=8765]
+	@python3 tools/status/build.py --serve $${OUT:+"$$OUT"} $${PORT:+--port "$$PORT"}
 
 wt-sweep:  ## Remove agent worktrees whose PR is merged
 	@python3 tools/agent/worktrees.py sweep

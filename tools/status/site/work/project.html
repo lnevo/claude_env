@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<title>Project</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../shared/portal.css">
+<link rel="stylesheet" href="work.css">
+<style>
+/* One project: two-row header, tiles, timeline, one row of two charts and the updates feed at one height, then the
+   full-width lanes table. ?id=<project> reads data/work.json. */
+.row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px;align-items:stretch}
+.row3>.panel{display:flex;flex-direction:column;min-height:300px}
+.row3 .feed{max-height:300px;flex:1}
+.row3 .feed li{grid-template-columns:3.4rem 4.6rem 1fr}
+.meta{color:var(--mute);font-size:.9rem;margin:4px 0 0}
+.meta a{margin-left:10px}
+</style>
+
+<div class="wrap">
+  <nav class="portal" aria-label="Portal" id="portal"></nav>
+
+  <header class="top">
+    <div>
+      <div class="eyebrow" id="eyebrow"><a href="./">Projects</a> · project</div>
+      <h1 id="title">Loading…</h1>
+      <p class="meta" id="meta"></p>
+      <p id="fresh"></p>
+    </div>
+    <div id="state"></div>
+  </header>
+
+  <main>
+    <section id="now" aria-label="Summary"><div class="tiles" id="tiles"></div></section>
+
+    <section class="panel" id="chronology">
+      <div class="head"><h2>Timeline</h2><span class="note">Hover a dot for the lane.</span></div>
+      <div id="chron"></div>
+    </section>
+
+    <div class="row3">
+      <section class="panel" id="load"><div class="head"><h2>Host load</h2><span class="note">1-minute load average, % of cores</span></div><div class="chart" id="c-load"></div></section>
+      <section class="panel" id="claude"><div class="head"><h2>Claude</h2><span class="note">Sessions and subagents running</span></div><div class="chart" id="c-claude"></div></section>
+      <section class="panel" id="updates"><div class="head"><h2>Updates</h2><span class="note">Newest first</span></div><ul class="feed" id="feed"></ul></section>
+    </div>
+
+
+    <section class="panel" id="lanes">
+      <div class="head"><h2>Lanes</h2><span class="note" id="lanenote"></span></div>
+      <div id="lanetable"></div>
+    </section>
+  </main>
+
+  <footer id="foot"></footer>
+</div>
+
+<script src="../shared/portal.js"></script>
+<script src="projects.js"></script>
+<script>
+const {$,esc,short,hm,ms,when}=Portal;
+const {pill,dur,prLink,chronologyBlock,lanesTable}=Work;
+const ID=new URLSearchParams(location.search).get('id')||'';
+
+function header(p,D){
+  document.title=Portal.NAME?`${p.title} · ${Portal.NAME}`:p.title;
+  $('#title').textContent=p.title;
+  const a=p.timeline[0]?.at||p.started, z=p.status==='running'?D.built:(p.ended||p.timeline[p.timeline.length-1]?.at);
+  const page=p.page?`${Portal.REPO}/blob/main/${p.page}`:'';
+  $('#meta').innerHTML=(a?`${esc(when(a.slice(0,16)))} → ${p.status==='running'?'now':esc(when((z||'').slice(0,16)))} · ${dur((ms(z||a)-ms(a))/60000)}`:'no events logged')+
+    (p.coordinator?` · Coordinator: ${esc(p.coordinator)}`:'')+
+    (page&&Portal.REPO?`<a href="${esc(page)}"${Portal.out(page)}>wiki page</a>`:'');
+  $('#state').innerHTML=pill(p.status);
+  Portal.freshness($('#fresh'),D.built,'Built');
+}
+
+function tiles(p){
+  const L=p.lanes, n=s=>L.filter(l=>s.includes(l.status)).length, prs=new Set(L.flatMap(l=>l.prs));
+  const merges=p.timeline.filter(e=>e.kind==='merge').length, S=p.samples;
+  const peak=S.length?Math.max(...S.map(s=>(s.sessions||0)+(s.subagents||0))):null;
+  const T=[
+    {k:'Lanes',v:L.length,u:'',sub:`${n(['done','merged'])} done · ${n(['running','review','ci','remote'])} going · ${n(['queued'])} queued`,cls:''},
+    {k:'Blocked',v:n(['blocked','failed']),u:'',sub:L.filter(l=>['blocked','failed'].includes(l.status)).map(l=>esc(l.name||l.id)).join(', ')||'none',cls:n(['blocked','failed'])?'warn':''},
+    {k:'Merges',v:merges,u:'',sub:prs.size?`${prs.size} PRs on lanes`:'no PRs on lanes',cls:''},
+    {k:'Peak Claude',v:peak??'—',u:peak==null?'':'at once',sub:S.length?`${S.length} samples`:'no samples logged',cls:''},
+  ];
+  $('#tiles').innerHTML=T.map(t=>`<div class="tile ${t.cls}"><span class="eyebrow">${t.k}</span><div class="v mono">${esc(t.v)}<small>${esc(t.u)}</small></div><span class="sub">${t.sub}</span></div>`).join('');
+}
+
+function charts(p,D){
+  const S=p.samples.map(s=>({t:s.at.slice(0,19),load:s.cpus?Math.round(100*s.load1/s.cpus):null,claude:(s.sessions||0)+(s.subagents||0)}));
+  const a=p.timeline[0]?.at||p.started, x0=ms(a), x1=Math.max(p.status==='running'?ms(D.built):ms(p.ended||a), x0+3600e3);
+  [['load','Host load','% of cores',''],['claude','Claude sessions and subagents','count','']].forEach(([k,t,u])=>
+    Portal.chart($(`#c-${k}`),{rows:S.filter(r=>r[k]!=null),x0,x1,unit:u,kind:'line',height:220,label:`${t} during ${p.title}`,empty:'No samples logged for this project.',
+      series:[{key:k,color:'var(--blue)'}],tip:r=>`${esc(when(r.t))} · <b>${r[k]}${u==='count'?'':'%'}</b>`}));
+}
+
+function feed(p){
+  $('#feed').innerHTML=p.timeline.slice().reverse().filter(e=>e.kind!=='worktree'||e.text).map(e=>
+    `<li><span class="t">${esc(hm(e.at))}</span><span class="k">${esc(e.kind)}</span><span>${e.lane?`<span class="mute">${esc(e.lane)}</span> `:''}${esc(e.text||'')}${e.pr&&e.kind!=='merge'?' '+prLink(e.pr):''}</span></li>`).join('')||'<li class="note">No updates.</li>';
+}
+
+
+Portal.bar($('#portal'),'work');
+$('#foot').innerHTML='From the event log and GitHub (<span class="mono">tools/status/work.py</span>); the page reloads its data every minute.';
+Portal.every(async()=>{
+  const D=await Portal.data('work'); Portal.use(D);
+  const p=D.projects.find(x=>x.id===ID);
+  if(!p) throw new Error(`no project "${ID}" in data/work.json`);
+  header(p,D);
+  Portal.sections([{id:'now',render:tiles},{id:'chronology',render:x=>chronologyBlock($('#chron'),x,ms(D.built||x.ended||x.started))},
+    {id:'load',render:x=>charts(x,D)},{id:'updates',render:feed},{id:'lanes',render:x=>{$('#lanenote').textContent=`${x.lanes.length} lanes`;$('#lanetable').innerHTML=lanesTable(x)||'<p class="note">No lanes logged.</p>'}}],p,null);
+},e=>Portal.fail($('#tiles'),'This project',e));
+</script>

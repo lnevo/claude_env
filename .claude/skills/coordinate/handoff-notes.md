@@ -45,6 +45,6 @@ Queue PRs that others build on first. Batch small related lanes into one PR, bec
 
 ## Hand-over
 
-Before the owner clears the coordinating session, or when it leaves, write the queue to a hand-off file: the order, each PR's state and full head SHA, who owns which files, what waits on the owner, the dashboard link. Message every session the new coordinator's name and move the `Coordinator:` line. A background steward can take the deploys, the dashboard and the final report from that file. The new coordinator confirms with each session that it now gives the "go" before it gives one.
+Before the owner clears the coordinating session, or when it leaves, write the queue to a hand-off file: the order, each PR's state and full head SHA, who owns which files, what waits on the owner, the portal link. Message every session the new coordinator's name and move the `Coordinator:` line. A background steward can take the deploys, the `make note` lines and the final report from that file. The new coordinator confirms with each session that it now gives the "go" before it gives one.
 
 A coordinator delegates chores (merges of main, baseline sweeps, CI waits, merges) to background agents, and keeps decisions, review triage and deploys.
