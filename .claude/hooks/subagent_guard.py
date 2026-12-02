@@ -34,10 +34,14 @@ one that blocks blocks the line. A name counts as resolved only when that assign
 place the line names it, and its value holds only SAFE_VALUE characters. Any other expansion is unresolved: it
 blocks the command when it stands in the program word or in a command the guard reads the arguments of
 (EXPANSION_GUARDED, the interpreters and the blocked programs). Quoted `'$x'` and escaped `\\$x` are plain text. In
-a line that names IFS anywhere (it may change how a value splits), or whose `declare` or kin sets a name that is
-not written out, every unquoted expansion is unresolved. A name the line uses as `$c[`, `$c:` or `$c(` (zsh reads a
-subscript or modifier there) is unresolved, and so are REPLY, MAPFILE, OPTARG and OPTIND in a line that runs the
-builtin that sets them (IMPLICIT).
+a line that names IFS anywhere (it may change how a value splits), every unquoted expansion is unresolved. A line
+that may set a name it does not write out (computed_name: a setter's name operand that holds an expansion, as in
+`read "$(printf I)FS"`, `declare -n`, arithmetic beside an expansion, `source`) resolves no name at all. A name the
+line uses as `$c[`, `$c:` or `$c(` (zsh reads a subscript or modifier there) is unresolved, and so are zsh's `$=c`,
+`$~c`, `$^c` and `$+c`, REPLY, MAPFILE, OPTARG and OPTIND in a line that runs the builtin that sets them (IMPLICIT,
+matched on the parsed name too, so `re""ad` counts), and the match names in a line that matches a regex
+(MATCH_NAMES). A shell or interpreter that reads code from a pipe, a file or `<(...)` is blocked; a heredoc or
+herestring it reads is checked. `hash -p` and `hash NAME=` are blocked.
 `git -c key=value` and `--config-env` pass only with a key in GIT_SAFE_KEY. A line that sets one of
 GIT_RUNNING_ENV and runs git, gh, make or ready.py is blocked.
 
@@ -112,13 +116,26 @@ FOLLOW = re.compile(r"-[A-Za-z0-9]*[fF][A-Za-z0-9]*|--follow.*|--retry")
 # Variables (see the module text). The marks come from shell_parse.simple_commands(marked=True).
 DOLLARS = "$" + shell_parse.QUOTED_DOLLAR
 EXPANSION = re.compile(r"(?P<sigil>[" + DOLLARS + r"])(?:\{(?P<brace>[^}]*)\}|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-                       r"|[0-9@*#?!-]|[" + DOLLARS + "])")
+                       r"|[0-9@*#?!=~^+-]|[" + DOLLARS + "])")      # zsh's $=c, $~c, $^c, $+c: flags before the name
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SAFE_VALUE = re.compile(r"[A-Za-z0-9_./,:=@%+~ \t-]*")
 SETS_VARIABLES = shell_parse.SETTERS
+MARKS = shell_parse.QUOTED_DOLLAR + shell_parse.ANSI_C
 # Builtins that set a variable the line does not name; a line that runs one leaves those names unresolved.
-IMPLICIT = {"read": ("REPLY",), "select": ("REPLY",), "mapfile": ("MAPFILE",), "readarray": ("MAPFILE",),
-            "getopts": ("OPTARG", "OPTIND")}
+IMPLICIT = {"read": ("REPLY", "reply"), "select": ("REPLY",), "mapfile": ("MAPFILE",), "readarray": ("MAPFILE",),
+            "getopts": ("OPTARG", "OPTIND"), "coproc": ("COPROC", "COPROC_PID"), "sysread": ("REPLY",),
+            "ztcp": ("REPLY",), "zsocket": ("REPLY",), "zselect": ("reply",)}
+# Text that matches a regex and sets the match names: [[ =~ ]], zsh's pcre_match and (#b) or (#m) glob flags.
+MATCHES = re.compile(r"=~|\(#|pcre")
+MATCH_NAMES = ("BASH_REMATCH", "MATCH", "match", "MBEGIN", "MEND", "mbegin", "mend")
+# Builtins that take a variable's name as an operand; one whose name is not written out may set any name, IFS too.
+NAME_SETTERS = SETS_VARIABLES | {"read", "mapfile", "readarray", "getopts", "printf", "print", "let", "integer",
+                                 "float", "private"}
+# Arithmetic: it sets any name a value it reads spells (`v=$x$y; (( v ))` with x=I and y=FS=7 sets IFS), so in a
+# line with an expansion it may set any name. ((, $[, let, [[ -eq and kin, -i and zsh's integer, subscripts and
+# ${s:offset}.
+ARITHMETIC = re.compile(r"\(\(|\$\[|\blet\b|\s-(eq|ne|lt|le|gt|ge)\s|\b(declare|typeset|local|export|readonly)\s+-[A-Za-z]*i|\b(integer|float)\b|\w\[|\$\{[^}]*:")
+QUOTES = str.maketrans("", "", "'\"\\")
 MAX_COMBINATIONS = 256      # value combinations one command is checked with
 EXPANSION_GUARDED = {"git", "gh", "make", "ssh", "scp", "rsync", "source", "."}
 REMOTE_TEXT = re.compile(r"[A-Za-z0-9_./~:,@+* \t;|-]+")
@@ -306,40 +323,97 @@ def set_here(cmd: SimpleCommand) -> list[tuple[str, str]]:
             if NAME.match(w)]
 
 
-def named_once(command: str, name: str, options: bool = False) -> bool:
-    """True when the line names `name` in one place only, not counting its `$NAME` and `${NAME}` expansions. A
-    `${NAME:=x}` or an option cluster that ends in it (`printf -vNAME`) sets it, so the line names it twice. With
-    `options`, an option word that is the name alone (`-p` for `p`) does not count: it sets nothing. A `$NAME[`,
-    `$NAME:` or `$NAME(` (a zsh subscript or modifier), or a builtin in IMPLICIT that sets it, counts too."""
+def program_word(cmd: SimpleCommand) -> str:
+    """The command's program name with its quotes and backslashes taken out (a rough split keeps them: `re""ad`)."""
+    return base(cmd.words[0].translate(shell_parse.UNMARK).translate(QUOTES)) if cmd.words else ""
+
+
+def implicit_names(command: str, parsed: list[SimpleCommand]) -> set[str]:
+    """The names a builtin in IMPLICIT sets in this line (by its parsed name, so `re""ad`, `r\\ead` and `builtin
+    read` count, or by the word in text the guard does not parse, such as a `trap` action), and MATCH_NAMES when the
+    line matches a regex."""
     plain = command.translate(shell_parse.UNMARK)
-    if name == "_" or any(name in names and re.search(r"(?<![\w.-])" + builtin + r"(?![\w.-])", plain)
-                          for builtin, names in IMPLICIT.items()):
-        return False
-    if re.search(r"\$\{" + name + r":?=|\$" + name + r"[\[:(]|(?<![\w-])-[A-Za-z]+" + name + r"(?!\w)", plain):
+    found = {name for builtin, names in IMPLICIT.items() for name in names
+             if re.search(r"(?<![\w.-])" + builtin + r"(?![\w.-])", plain)}
+    found.update(name for cmd in parsed for name in IMPLICIT.get(program_word(cmd), ()))
+    if MATCHES.search(plain):
+        found.update(MATCH_NAMES)
+    return found
+
+
+def computed_name(command: str, parsed: list[SimpleCommand]) -> bool:
+    """True when the line may set a name it does not write out: a NAME_SETTERS operand that is not a written-out
+    name (`read "$(printf I)FS"`, `printf -v $'\\x63'`, `export ${x}FS=x`), a nameref (`declare -n`), or arithmetic
+    in a line with an expansion."""
+    plain = command.translate(shell_parse.UNMARK)
+    if ARITHMETIC.search(plain) and re.search(r"[$`]", plain):
+        return True
+    if any(program_word(cmd) in ("source", ".") for cmd in parsed):
+        return True                                 # the file it reads may set any name
+    for cmd in parsed:
+        head = program_word(cmd)
+        if head not in NAME_SETTERS:
+            continue
+        args = shell_parse.operands(list(cmd.words[1:]))[0]
+        if head in ("printf", "print"):
+            names = [w[2:] or (args[k + 1] if k + 1 < len(args) else "") for k, w in enumerate(args)
+                     if w.startswith("-v")]
+        elif head == "getopts":
+            names = args[1:2]
+        elif head in SETS_VARIABLES or head in ("let", "integer", "float", "private"):
+            if any(w.startswith("-") and "n" in w[1:] for w in args):
+                return True                         # declare -n: a name another name stands for
+            names = [w.split("=", 1)[0] for w in args if not w.startswith(("-", "+"))]
+        elif any(re.search(r"[$`" + MARKS + "]", w) for w in args):
+            return True                             # read and mapfile: an option's value may be the name too
+        else:
+            names = []
+        if any(not NAME.fullmatch(n) for n in names):
+            return True
+    return False
+
+
+def named_once(command: str, name: str, options: bool = False, implicit: frozenset[str] = frozenset()) -> bool:
+    """True when the line names `name` in one place only, not counting its `$NAME` and `${NAME}` expansions, both
+    as written and with its quotes and backslashes taken out (`p""p` names pp). A `${NAME:=x}` (or zsh's
+    `${NAME::=x}`) or an option cluster that ends in it (`printf -vNAME`) sets it, so the line names it twice.
+    With `options`, an option word that is the name alone (`-p` for `p`) does not count: it sets nothing. A
+    `$NAME[`, `$NAME:` or `$NAME(` (a zsh subscript or modifier), or a name in `implicit`, counts too."""
+    plain = command.translate(shell_parse.UNMARK)
+    if name == "_" or name in implicit:
         return False
     before = r"(?<![\w${-])" if options else r"(?<![\w${])"
-    return len(re.findall(before + name + r"(?!\w)", plain)) == 1
+    for text in (plain, plain.translate(QUOTES)):
+        if re.search(r"\$\{" + name + r":{0,2}=|\$" + name + r"[\[:(]|(?<![\w-])-[A-Za-z]+" + name + r"(?!\w)",
+                     text):
+            return False
+        if len(re.findall(before + name + r"(?!\w)", text)) != 1:
+            return False
+    return True
 
 
-def settable(command: str, parsed: list[SimpleCommand]) -> set[str]:
+def settable(command: str, parsed: list[SimpleCommand], implicit: frozenset[str]) -> set[str]:
     """The names the line sets once, by a plain assignment, and names nowhere else: `read F`, `for F in` or a
     second assignment leave a name out."""
     times: dict[str, int] = {}
     for cmd in parsed:
         for name, _value in set_here(cmd):
             times[name] = times.get(name, 0) + 1
-    return {name for name, count in times.items() if count == 1 and named_once(command, name)}
+    return {name for name, count in times.items() if count == 1 and named_once(command, name, implicit=implicit)}
 
 
-def combinations(command: str, cmd: SimpleCommand, variables: dict[str, str]) -> list[dict[str, str]]:
+def combinations(command: str, cmd: SimpleCommand, variables: dict[str, str],
+                 implicit: frozenset[str] | None = frozenset()) -> list[dict[str, str]]:
     """`variables` once for each combination of the words of the `for` loops around `cmd` whose names it uses, each
     loop bound where its words are literal and SAFE_VALUE and its header is the one place the line names it; any
-    other loop name is unresolved. [] past MAX_COMBINATIONS."""
+    other loop name is unresolved. `implicit` is the names the line sets unseen, or None when it may set any name
+    (no loop binds). [] past MAX_COMBINATIONS."""
     used = {match["name"] or match["brace"] for text in (*cmd.words, *cmd.assigned.values())
             for match in EXPANSION.finditer(text)}
     found = [dict(variables)]
     for name, words in cmd.loops:
-        bound = words and named_once(command, name, options=True) and all(SAFE_VALUE.fullmatch(w) for w in words)
+        bound = words and implicit is not None and named_once(command, name, options=True, implicit=implicit) \
+            and all(SAFE_VALUE.fullmatch(w) for w in words)
         found = [{**got, name: w} for got in found for w in words or ()] if bound and name in used else \
             [{k: v for k, v in got.items() if k != name} for got in found]
         if len(found) > MAX_COMBINATIONS:
@@ -408,8 +482,7 @@ def expanded(cmd: SimpleCommand, variables: dict[str, str], ifs: bool = False) -
     for i, word in enumerate(cmd.words):
         got, left = expand_word(word, variables, ifs=ifs)
         if left and i == 0:
-            marks = shell_parse.QUOTED_DOLLAR + shell_parse.ANSI_C
-            if "/" not in word or re.search(r"[$`()" + marks + "]", word.rsplit("/", 1)[1]):
+            if "/" not in word or re.search(r"[$`()" + MARKS + "]", word.rsplit("/", 1)[1]):
                 return cmd, f"a program name the guard cannot resolve ({left[0]}); write the command out"
             left = []                       # only the folder is unknown, as in $(git rev-parse --show-toplevel)/x.sh
         words += got
@@ -472,6 +545,12 @@ def check_command(cmd: SimpleCommand) -> str:
         remote, wrong = remote_command(args)
         wrong = wrong or read_only_problem(remote)
         return f"ssh is for read-only commands only ({wrong}): {shlex.join(words)}" if wrong else ""
+    script, here, _redirected = shell_parse.operands(args)
+    if INTERPRETER.fullmatch(program) and not cmd.stdin.strip() and (
+            program in SHELLS or not here and (not script or script[0] in shell_parse.STDIN_PATHS)):
+        return f"{program} reads code from a pipe or file the guard cannot see; write the command out"
+    if program == "hash" and any(a.startswith("-") and "p" in a or "=" in a for a in args):
+        return f"hash gives a program a name the guard cannot follow: {shlex.join(words)}"
     return shlex.join(words) if blocked_local(program, args) else ""
 
 
@@ -508,14 +587,14 @@ def problem(command: str) -> str:
             parsed = shell_parse.rough_commands(command)
     except shell_parse.TooDeep:
         return "nested shells"
-    allowed = settable(command, parsed)
-    ifs = "IFS" in command or any("IFS" in w for c in parsed for w in (*c.words, *c.assigned)) or any(
-        not w.startswith("-") and not NAME.fullmatch(w.split("=", 1)[0])           # declare "$(printf I)FS=x"
-        for c in parsed if c.words and c.words[0] in SETS_VARIABLES for w in c.words[1:])
+    implicit = frozenset(implicit_names(command, parsed))
+    anything = computed_name(command, parsed)       # it may set any name, IFS among them
+    allowed = set() if anything else settable(command, parsed, implicit)
+    ifs = anything or "IFS" in command or any("IFS" in w for c in parsed for w in (*c.words, *c.assigned))
     variables: dict[str, str] = {}
     runs_git, git_env = "", ""
     for marked in parsed:
-        each = combinations(command, marked, variables)
+        each = combinations(command, marked, variables, None if anything else implicit)
         if not each:
             return f"too many loop combinations: the guard cannot resolve over {MAX_COMBINATIONS}; split the loop"
         for scope in each:

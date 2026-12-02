@@ -4,8 +4,8 @@ main_guard.py and subagent_guard.py both read commands through this module, so t
 `simple_commands` finds every command a line runs: the parts between `;`, `&&`, `||`, `|`, `&`, newlines and
 subshell parentheses; the text of `$(...)`, backticks and `<(...)`, nested too; heredoc bodies; a shell's `-c`
 text; `find -exec`; and the command behind a wrapper (env, nohup, time, timeout, sudo, nice, exec, command,
-xargs, watch, eval and others in WRAPPERS) or a keyword (if, then, do, while, until, `!`, `{`). Each command
-comes back with its program first and the VAR=value words in front of it apart.
+xargs, watch, eval, trap, zsh's noglob and others in WRAPPERS and LINE_WRAPPERS) or a keyword (if, then, do,
+while, until, `!`, `{`). Each command comes back with its program first and the VAR=value words in front of it apart.
 
 It never runs anything and never expands variables. `#` never starts a comment, so text after it is read as
 commands. A `case` pattern's `)` splits the line as a subshell's does, so the pattern word reads as a command of
@@ -73,12 +73,15 @@ WRAPPERS: dict[str, frozenset[str]] = {
     "caffeinate": frozenset({"-t", "-w"}),
     "uvx": frozenset({"--with", "--from", "--python", "-p", "--index", "--index-url"}),
     "npx": frozenset({"-p", "--package"}),
+    "noglob": frozenset(), "nocorrect": frozenset(), "-": frozenset(),     # zsh's precommand modifiers
+    "arch": frozenset({"-arch", "-d", "-e"}),                               # macOS: runs the program for an arch
 }
 # Wrappers whose words after the options are joined into one command line, as `sh -c` would read it.
 LINE_WRAPPERS: dict[str, frozenset[str]] = {
     "watch": frozenset({"-n", "--interval"}),
     "eval": frozenset(),
     "parallel": frozenset({"-j", "--jobs", "-S", "--sshlogin", "-N", "-n", "-L", "-I", "--max-args"}),
+    "trap": frozenset(),        # its action runs later (DEBUG: before each command); the signal names read as words
 }
 # Launchers that run a command after their subcommand: uv run, poetry run, pdm run, pipx run.
 RUNNERS: dict[str, frozenset[str]] = {
@@ -86,6 +89,7 @@ RUNNERS: dict[str, frozenset[str]] = {
                      "--extra", "--group", "--env-file", "--index", "--index-url", "-w"}),
     "poetry": frozenset(), "pdm": frozenset(), "pipx": frozenset({"--spec", "--python"}),
 }
+STDIN_PATHS = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}      # a shell given one reads its stdin
 FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 FLOCK_VALUE = frozenset({"-w", "--timeout", "-E", "--conflict-exit-code"})
 # A redirection word: its operator, then its target joined (2>/dev/null, 2>&1, <f) or in the next word (> f).
@@ -129,8 +133,8 @@ class SimpleCommand:
 
 
 def base(word: str) -> str:
-    """The program name of a word that may be a path."""
-    return re.split(r"[/\\]", word)[-1]
+    """The program name of a word that may be a path. A leading `=` goes: zsh runs `=git` as the path of git."""
+    return re.split(r"[/\\]", word.removeprefix("="))[-1]
 
 
 @dataclass
@@ -232,7 +236,9 @@ def _match_paren(text: str, i: int) -> int:
             j = _skip_double(text, j)
         elif c == "`":
             j = _skip_backtick(text, j)
-        elif text.startswith("<<", j) and not text.startswith("<<<", j):
+        elif text.startswith("<<<", j):
+            j += 3                                  # a herestring: its last `<` starts no heredoc
+        elif text.startswith("<<", j):
             delimiter, strip, _expands, j = _heredoc_op(text, j)
             pending.append((delimiter, strip))
         elif c == "\n" and pending:
@@ -375,7 +381,10 @@ class _Scanner:
                 i += 1
             elif text.startswith(("$(", "<(", ">("), i):
                 i = self.substitution(i, i + 1)
-            elif text.startswith("<<", i) and not text.startswith("<<<", i):
+            elif text.startswith("<<<", i):
+                self.add("<<<")                 # a herestring: its last `<` starts no heredoc
+                i += 3
+            elif text.startswith("<<", i):
                 self.end_word()
                 delimiter, strip, expands, i = _heredoc_op(text, i)
                 self.pending.append(_Heredoc(delimiter, strip, expands, self.parts[-1]))
@@ -463,11 +472,14 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
                 inline = next((w for w in rest if not w.startswith("-")), "")
                 return _again(inline, depth, rough, from_input, assigned)
         rest = rest[1:] if rest[:1] == ["--"] else rest
-        if rest:
+        script, here, redirected = operands(rest)
+        if script and script[0] not in STDIN_PATHS:
             return _unwrap(rest, assigned, from_input, stdin, depth + 1, rough)
-        # a shell with no script or -c text runs its heredoc body
-        return [SimpleCommand((words[0],), assigned, stdin, from_input),
-                *(_again(stdin, depth, rough, from_input, assigned) if stdin else [])]
+        # A shell with no script or -c text runs its stdin: a heredoc body or herestring. Code from a pipe, a file
+        # or `<(...)` is not in the line; the command gets no stdin, so a guard can tell it reads unseen code.
+        code = "" if redirected else "\n".join(t for t in (stdin, *here) if t)
+        return [SimpleCommand((words[0],), assigned, code, from_input),
+                *(_again(code, depth, rough, from_input, assigned) if code else [])]
     found = [SimpleCommand(tuple(words), assigned, stdin, from_input)]
     if head == "find":
         for i, word in enumerate(words):
@@ -476,6 +488,27 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
                 inner = inner[:next((k for k, w in enumerate(inner) if w in (";", "+", "\\;")), len(inner))]
                 found += _unwrap(inner, {}, True, "", depth + 1, rough)
     return found
+
+
+def operands(words: list[str]) -> tuple[list[str], list[str], bool]:
+    """A command's words without its redirections: (the other words, the herestring texts, True when a `<`
+    redirect or a herestring the line does not write out feeds its stdin)."""
+    kept: list[str] = []
+    here: list[str] = []
+    redirected = False
+    words = list(words)
+    while words:
+        word = words.pop(0)
+        redirect = REDIRECT.fullmatch(word)
+        if redirect is None:
+            kept.append(word)
+            continue
+        target = redirect.group(2) or (words.pop(0) if words else "")
+        if redirect.group(1) == "<<<":
+            here.append(target)
+        elif redirect.group(1) in ("<", "<&", "<>"):
+            redirected = True
+    return kept, here, redirected
 
 
 def _env_text(args: list[str]) -> str | None:
