@@ -387,6 +387,25 @@ class SubagentGuard(unittest.TestCase):
         self.assertEqual(guard.problem('IFS=x; for v in a b; do python3 tools/x/query.py node "$v"; done'), "")
         self.assertEqual(guard.problem('IFS=x; V=log; git "$V" -1'), "")
 
+    def test_names_a_builtin_or_zsh_may_change_stay_unresolved(self) -> None:
+        guard = load(SUBAGENT_GUARD, "subagent_guard_implicit")
+        guard.configure(CONFIG)
+        for command in (
+            'declare "$(printf I)FS=x"; c=.xpush; git -C $c', "x=I; export ${x}FS=x; c=.xpush; git -C $c",
+            # read, select, mapfile and getopts set a name the line does not write out
+            "REPLY=status; read <<< push; git $REPLY", "for REPLY in status; do read; git $REPLY; done <<< push",
+            "REPLY=log; select x in a; do :; done; git $REPLY", "MAPFILE=log; mapfile <<< push; git $MAPFILE",
+            "OPTARG=log; getopts a: x -a push; git $OPTARG", "p=log; read -r p <<< push; git $p",
+            "p=log; mapfile p <<< push; git $p", "p=log; getopts ab p; git $p",
+            # zsh reads a subscript or a modifier after a bare name
+            "c=xpush; git $c[2,-1]", "c=push; git $c:s/p/p/", "c=x; git $c(e)", "for c in x; do git $c[1]; done",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("cannot resolve", guard.problem(command))
+        for command in ("c=log; git ${c} -1", "declare F=log; git $F -1", "for c in log; do git ${c}; done"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.problem(command), "")
+
     def test_assignments_after_and_and_stay_unresolved(self) -> None:
         guard = load(SUBAGENT_GUARD, "subagent_guard_and")
         guard.configure(CONFIG)

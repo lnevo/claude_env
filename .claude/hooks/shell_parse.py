@@ -30,7 +30,7 @@ A command in the body of `for NAME in WORDS; do ...; done`, or in a substitution
 `loops` (outermost first): the name and the words, or None for the words when the list is empty or missing or a
 word may expand (a `$` or backtick, quoted or not, a glob or brace character, a leading `~`). Loops count in the
 line's own text only. A command from text a shell reads again (a shell's -c text or heredoc, eval, watch, parallel,
-flock -c) gets `reparsed` and no `loops`, since that shell may not see the loop's name.
+flock -c, env -S, su -c) gets `reparsed` and no `loops`, since that shell may not see the loop's name.
 """
 import re
 from collections.abc import Mapping
@@ -435,6 +435,9 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
         return _unwrap(words[1:], assigned, from_input, stdin, depth, rough) if len(words) > 1 else []
     if head in LOOP_HEADS:
         return []
+    inline = _env_text(words[1:]) if head == "env" else _su_text(words[1:]) if head == "su" else None
+    if inline is not None:
+        return _again(inline, depth, rough, from_input, assigned)
     if head in WRAPPERS:
         rest = _options(words[1:], WRAPPERS[head])
         if head == "timeout" and rest:
@@ -473,6 +476,31 @@ def _unwrap(words: list[str], assigned: dict[str, str], from_input: bool, stdin:
                 inner = inner[:next((k for k, w in enumerate(inner) if w in (";", "+", "\\;")), len(inner))]
                 found += _unwrap(inner, {}, True, "", depth + 1, rough)
     return found
+
+
+def _env_text(args: list[str]) -> str | None:
+    """The text `env -S TEXT` (or --split-string) splits and runs, with the words after it; None without -S."""
+    i = 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "--":
+        opt = args[i]
+        if opt in ("-S", "--split-string") or opt.startswith("--split-string="):
+            return " ".join([*opt.split("=", 1)[1:], *args[i + 1:]])
+        if not opt.startswith("--") and "S" in opt[1:]:
+            return " ".join([opt[opt.index("S", 1) + 1:], *args[i + 1:]])
+        i += 2 if opt in WRAPPERS["env"] else 1
+    return None
+
+
+def _su_text(args: list[str]) -> str | None:
+    """The text `su ... -c TEXT` (or --command, --session-command) has a shell run; None without one."""
+    for i, opt in enumerate(args):
+        if opt in ("-c", "--command", "--session-command"):
+            return args[i + 1] if i + 1 < len(args) else ""
+        if opt.startswith(("--command=", "--session-command=")):
+            return opt.split("=", 1)[1]
+        if opt.startswith("-") and not opt.startswith("--") and "c" in opt[1:]:
+            return opt[opt.index("c", 1) + 1:] or (args[i + 1] if i + 1 < len(args) else "")
+    return None
 
 
 def _flock(args: list[str], assigned: dict[str, str], from_input: bool, stdin: str,

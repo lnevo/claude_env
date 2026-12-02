@@ -129,6 +129,17 @@ class SimpleCommands(unittest.TestCase):
                 self.assertEqual([(c.reparsed, c.loops) for c in x], [(True, ())])
         self.assertFalse(any(c.sets_line for c in shell_parse.simple_commands("cd /x && F=1; git log")))
 
+    def test_env_split_string_and_su_command_are_read_again(self) -> None:
+        for text in ('env -S "git push"', "env --split-string='git push'", 'env -i -S"git push"',
+                     'env -uX -S "git" push',
+                     'su -c "git push"', "su root -c 'git push'", "su --command='git push' root", "su -lc 'git push'",
+                     "for p in a; do su -c 'git push $p'; done"):
+            with self.subTest(text=text):
+                found = [c for c in shell_parse.simple_commands(text) if c.words[:2] == ("git", "push")]
+                self.assertEqual([(c.reparsed, c.loops) for c in found], [(True, ())])
+        self.assertEqual(programs("env A=1 git log"), [("git", "log")])
+        self.assertEqual(programs("su root"), [("su", "root")])
+
     def test_loop_bodies_carry_their_loops(self) -> None:
         def loops(text: str) -> list[tuple[str, tuple]]:
             return [(c.words[0], c.loops) for c in shell_parse.simple_commands(text) if c.words]

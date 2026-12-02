@@ -34,7 +34,10 @@ one that blocks blocks the line. A name counts as resolved only when that assign
 place the line names it, and its value holds only SAFE_VALUE characters. Any other expansion is unresolved: it
 blocks the command when it stands in the program word or in a command the guard reads the arguments of
 (EXPANSION_GUARDED, the interpreters and the blocked programs). Quoted `'$x'` and escaped `\\$x` are plain text. In
-a line that names IFS anywhere (it may change how a value splits) every unquoted expansion is unresolved.
+a line that names IFS anywhere (it may change how a value splits), or whose `declare` or kin sets a name that is
+not written out, every unquoted expansion is unresolved. A name the line uses as `$c[`, `$c:` or `$c(` (zsh reads a
+subscript or modifier there) is unresolved, and so are REPLY, MAPFILE, OPTARG and OPTIND in a line that runs the
+builtin that sets them (IMPLICIT).
 `git -c key=value` and `--config-env` pass only with a key in GIT_SAFE_KEY. A line that sets one of
 GIT_RUNNING_ENV and runs git, gh, make or ready.py is blocked.
 
@@ -113,6 +116,9 @@ EXPANSION = re.compile(r"(?P<sigil>[" + DOLLARS + r"])(?:\{(?P<brace>[^}]*)\}|(?
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SAFE_VALUE = re.compile(r"[A-Za-z0-9_./,:=@%+~ \t-]*")
 SETS_VARIABLES = shell_parse.SETTERS
+# Builtins that set a variable the line does not name; a line that runs one leaves those names unresolved.
+IMPLICIT = {"read": ("REPLY",), "select": ("REPLY",), "mapfile": ("MAPFILE",), "readarray": ("MAPFILE",),
+            "getopts": ("OPTARG", "OPTIND")}
 MAX_COMBINATIONS = 256      # value combinations one command is checked with
 EXPANSION_GUARDED = {"git", "gh", "make", "ssh", "scp", "rsync", "source", "."}
 REMOTE_TEXT = re.compile(r"[A-Za-z0-9_./~:,@+* \t;|-]+")
@@ -303,9 +309,13 @@ def set_here(cmd: SimpleCommand) -> list[tuple[str, str]]:
 def named_once(command: str, name: str, options: bool = False) -> bool:
     """True when the line names `name` in one place only, not counting its `$NAME` and `${NAME}` expansions. A
     `${NAME:=x}` or an option cluster that ends in it (`printf -vNAME`) sets it, so the line names it twice. With
-    `options`, an option word that is the name alone (`-p` for `p`) does not count: it sets nothing."""
+    `options`, an option word that is the name alone (`-p` for `p`) does not count: it sets nothing. A `$NAME[`,
+    `$NAME:` or `$NAME(` (a zsh subscript or modifier), or a builtin in IMPLICIT that sets it, counts too."""
     plain = command.translate(shell_parse.UNMARK)
-    if name == "_" or re.search(r"\$\{" + name + r":?=|(?<![\w-])-[A-Za-z]+" + name + r"(?!\w)", plain):
+    if name == "_" or any(name in names and re.search(r"(?<![\w.-])" + builtin + r"(?![\w.-])", plain)
+                          for builtin, names in IMPLICIT.items()):
+        return False
+    if re.search(r"\$\{" + name + r":?=|\$" + name + r"[\[:(]|(?<![\w-])-[A-Za-z]+" + name + r"(?!\w)", plain):
         return False
     before = r"(?<![\w${-])" if options else r"(?<![\w${])"
     return len(re.findall(before + name + r"(?!\w)", plain)) == 1
@@ -499,7 +509,9 @@ def problem(command: str) -> str:
     except shell_parse.TooDeep:
         return "nested shells"
     allowed = settable(command, parsed)
-    ifs = "IFS" in command or any("IFS" in w for c in parsed for w in (*c.words, *c.assigned))     # export I""FS=x
+    ifs = "IFS" in command or any("IFS" in w for c in parsed for w in (*c.words, *c.assigned)) or any(
+        not w.startswith("-") and not NAME.fullmatch(w.split("=", 1)[0])           # declare "$(printf I)FS=x"
+        for c in parsed if c.words and c.words[0] in SETS_VARIABLES for w in c.words[1:])
     variables: dict[str, str] = {}
     runs_git, git_env = "", ""
     for marked in parsed:
