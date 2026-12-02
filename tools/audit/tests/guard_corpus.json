@@ -188,7 +188,18 @@
 "cat data.csv | python3 -I tools/x.py",
 "python3 -I tools/x.py < data.csv",
 "source .venv/bin/activate; for t in a b; do python3 tools/x.py \"$t\"; done",
-"source .venv/bin/activate && for t in a b; do python3 tools/x.py \"$t\"; done"
+"source .venv/bin/activate && for t in a b; do python3 tools/x.py \"$t\"; done",
+"python3 -E tools/x.py",
+"perl -I lib script.pl",
+"ruby -I lib x.rb",
+"node -r ts-node/register x.ts",
+"cat f | python3 -E tools/x.py",
+"cat f | perl -I lib script.pl",
+"cat f | ruby -I lib x.rb",
+"cat f | node -r ts-node/register x.ts",
+"cat f | perl -ne 'print'",
+"cat f | ruby -ne 'print'",
+"cat f | python3 -mjson.tool"
 ],
 "block": [
 "for f in $(git ls-files '*.py'); do python3 -m py_compile \"$f\"; done",
@@ -247,6 +258,13 @@
 "python3 -X dev - <<< 'import os; os.system(\"git pXsh\")'",
 "echo 'import os' | python3 -I -",
 "source ./env.sh; for t in pXsh; do git $t; done",
-"for c in log; do source ./env.sh; for t in a; do git $c $t; done; done"
+"for c in log; do source ./env.sh; for t in a; do git $c $t; done; done",
+"printf x | perl -I lib",
+"printf x | ruby -I lib",
+"cat f | python3 -E",
+"printf x | perl -Iext",
+"printf x | python3 -Wignore::DeprecationWarning",
+"printf x | perl -c",
+"printf x | ruby -v"
 ]
 }
