@@ -56,3 +56,7 @@ triage:  ## Verify /code-review findings: make triage PR=N FINDINGS=<json> [OUT=
 
 friction:  ## Per day: hook blocks by rule, land jobs refused, main red or unwatched, turn-limit stops: make friction [SINCE=YYYY-MM-DD] [JSON=1]
 	@python3 tools/agent/friction.py $(if $(value SINCE),--since '$(subst ','"'"',$(value SINCE))') $(if $(filter 1 yes true,$(JSON)),--json)
+
+.PHONY: skill-usage
+skill-usage:  ## How often each repo skill was loaded, from the session transcripts: make skill-usage [DAYS=30]
+	@python3 tools/agent/skill_usage.py $(if $(value DAYS),--days '$(subst ','"'"',$(value DAYS))')

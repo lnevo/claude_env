@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""How often each repo skill was loaded, from the session transcripts: the input to merging or retiring one.
+
+    python3 tools/agent/skill_usage.py              the last 30 days (make skill-usage)
+    python3 tools/agent/skill_usage.py --days 90
+
+A load is a Skill tool call in an assistant message, or a /<name> command the user typed (a user line whose text
+starts with the command tags; stored request copies and tool output that quote one are not loads). Lines dated
+before the window are left out; a line with no date counts. The transcripts are the checkout's and its worktrees'
+(friction.transcript_folders). The skills are the tracked SKILL.md files under a .claude/skills/ folder of the repo
+(top-level ones and a folder's own); a folder skill may be called with its folder as a prefix (`tools/x:name`), and
+only the last part is matched. A skill with no load is listed as such: going unused is no fault on its own.
+Read-only.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterable
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from friction import ROOT, local_day, transcript_files, transcript_folders  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tools" / "audit"))
+from gitfiles import GitError, tracked_files  # noqa: E402
+
+DEFAULT_DAYS = 30
+SKILL_PATHS = (":(glob).claude/skills/*/SKILL.md", ":(glob)**/.claude/skills/*/SKILL.md")
+COMMAND = re.compile(r"<command-name>/?([\w:/.-]+)</command-name>")
+
+
+def repo_skills(root: Path = ROOT) -> dict[str, str]:
+    """Skill name -> its SKILL.md path, relative to `root`, for every tracked skill in the repo."""
+    return {Path(rel).parent.name: rel for rel in sorted(set(tracked_files(root, *SKILL_PATHS)))}
+
+
+def _since(row: dict[str, object], since: datetime.date | None) -> bool:
+    """Whether a transcript row is on or after `since`; a row with no readable date counts."""
+    stamp = row.get("timestamp")
+    if since is None or not isinstance(stamp, str):
+        return True
+    try:
+        return local_day(stamp) >= since.isoformat()
+    except ValueError:
+        return True
+
+
+def loads(lines: Iterable[str], since: datetime.date | None = None) -> Counter[str]:
+    """Skill names loaded in transcript `lines` on or after `since`, each name as its last `:`-separated part."""
+    out: Counter[str] = Counter()
+    for line in lines:
+        if "Skill" not in line and "<command-name>" not in line:
+            continue                    # most lines: no parse
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = row.get("message") if isinstance(row, dict) else None
+        if not isinstance(message, dict) or not _since(row, since):
+            continue
+        content = message.get("content")
+        if row.get("type") == "user" and isinstance(content, str) and content.lstrip().startswith("<command-"):
+            out.update(name.rsplit(":", 1)[-1] for name in COMMAND.findall(content))
+        elif row.get("type") == "assistant" and isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Skill":
+                    given = part.get("input")
+                    skill = given.get("skill", "") if isinstance(given, dict) else ""
+                    out[str(skill).rsplit(":", 1)[-1]] += 1
+    return out
+
+
+def report(skills: dict[str, str], counts: Counter[str], days: int) -> str:
+    rows = sorted(skills, key=lambda name: (-counts[name], name))
+    lines = [f"Skill loads in the last {days} days (Skill calls and typed commands):"]
+    lines += [f"  {counts[name]:5d}  {name}  ({skills[name]})" for name in rows]
+    unused = [name for name in rows if not counts[name]]
+    lines.append(f"Not loaded: {', '.join(unused)}" if unused else "Every skill was loaded at least once.")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None, folders: list[Path] | None = None, root: Path = ROOT) -> int:
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    ap.add_argument("--days", type=int, default=DEFAULT_DAYS, help=f"how far back (default {DEFAULT_DAYS})")
+    args = ap.parse_args(argv)
+    since = datetime.date.today() - datetime.timedelta(days=args.days)
+    counts: Counter[str] = Counter()
+    for folder in folders if folders is not None else transcript_folders():
+        for path in transcript_files(folder, since):   # a missing folder holds none
+            try:
+                with path.open(encoding="utf-8", errors="replace") as handle:
+                    counts += loads(handle, since)
+            except OSError:
+                continue        # removed while the walk ran
+    try:
+        skills = repo_skills(root)
+    except GitError as err:
+        print(f"skill_usage: {err}", file=sys.stderr)
+        return 1
+    print(report(skills, counts, args.days))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
