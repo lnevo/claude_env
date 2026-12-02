@@ -556,17 +556,35 @@ def configure(config: dict) -> None:
     SSH_READ_ONLY = bool(sub.get("ssh_read_only", True))
 
 
-# Each interpreter's options that take the next word as a value (python's -I takes none; perl's -I and ruby's -I
-# and -r do), and the options that give the code or run none.
+# Each interpreter's options, by the name without its version digits. VALUES: options that take the next word as
+# a value when written alone. ATTACHED: short-option letters whose value is the rest of the word (`-Ilib`,
+# `-Wignore`). CODE: short-option letters that give the code or a module, or run no code (version, help), so stdin
+# is not read as code. Python's -I takes no value and its -E only ignores the environment; perl's -c and -m and
+# ruby's -c and -v still read the script from stdin. An interpreter not listed counts every short option as plain.
+# A shell fed from a pipe or file is blocked whatever its options, -c included.
 INTERPRETER_VALUES = {"python": frozenset({"-W", "-X"}), "node": frozenset({"-r", "--require", "--import"}),
-                      "perl": frozenset({"-I"}), "ruby": frozenset({"-I", "-r"})}
+                      "perl": frozenset({"-I"}), "ruby": frozenset({"-I", "-r", "-E", "-C"})}
+INTERPRETER_ATTACHED = {"python": "WX", "node": "r", "perl": "IMmilx0CdD", "ruby": "IrECxi0TWKF"}
+INTERPRETER_CODE_LETTERS = {"python": "cmVh", "node": "ceph", "perl": "eEVh", "ruby": "eh"}
 INTERPRETER_CODE = {"--eval", "--print", "--version", "--help", "--test", "--check"}
+
+
+def gives_code(word: str, letters: str, attached: str) -> bool:
+    """True when the short-option cluster `word` holds a code letter before any letter whose value follows it."""
+    for letter in word[1:]:
+        if letter in letters:
+            return True
+        if letter in attached:
+            return False
+    return False
 
 
 def reads_stdin(program: str, args: list[str]) -> bool:
     """For an interpreter other than a shell: True when its arguments name no script, no module and no code, so
-    it runs what it reads on stdin (`python3 -u -`, `python3 -W ignore`)."""
-    values = INTERPRETER_VALUES.get(program.rstrip("0123456789."), frozenset())
+    it runs what it reads on stdin (`python3 -u -`, `python3 -W ignore`, `perl -I lib`)."""
+    name = program.rstrip("0123456789.")
+    values = INTERPRETER_VALUES.get(name, frozenset())
+    letters, attached = INTERPRETER_CODE_LETTERS.get(name, ""), INTERPRETER_ATTACHED.get(name, "")
     words = shell_parse.operands(args)[0]
     i = 0
     while i < len(words):
@@ -574,7 +592,7 @@ def reads_stdin(program: str, args: list[str]) -> bool:
         if word in shell_parse.STDIN_PATHS:
             return True
         if not word.startswith("-") or word in INTERPRETER_CODE or \
-                not word.startswith("--") and set(word[1:]) & set("cmeEpVh"):
+                not word.startswith("--") and gives_code(word, letters, attached):
             return False
         i += 2 if word in values else 1
     return True
