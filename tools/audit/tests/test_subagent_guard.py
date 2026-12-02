@@ -497,6 +497,8 @@ class SubagentGuard(unittest.TestCase):
                         "printf 'g\\151t push' | bash /dev/stdin", "printf 'g\\151t push' | zsh -s",
                         "printf x | python3", "c=log; source <(printf '\\x63=push'); git $c",
                         "printf x | python3 -u -", "printf x | python3 -I", "printf x | python3 -W ignore",
+                        "printf x | perl -I lib", "printf x | ruby -I lib", "printf x | ruby -r json",
+                        "printf x | node -r fs",
                         "printf 'git push' | sh -s -- a", ". /dev/stdin <<< 'ls'", "source -",
                         "printf 'git push' | xargs -0 bash -c",
                         "c=log; . ./env.sh; git $c"):
