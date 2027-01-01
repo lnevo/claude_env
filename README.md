@@ -42,6 +42,7 @@ claude
 | The guard: pushes to main, force-pushes, admin merges, work in the main checkout, killing by name | [`.claude/hooks/guard.py`](.claude/hooks/guard.py) |
 | Agents: `builder`, `pr-reviewer`, `finding-verifier`, `advisor`, `repo-auditor`, `voice-reviewer` | [`.claude/agents/`](.claude/agents/) |
 | Skills: `setup`, `done`, `coordinate`, `handoff`, `whats-left` | [`.claude/skills/`](.claude/skills/) |
+| Hooks, denied tools, and the seldom-used skills and connectors kept out of the starting context | [`.claude/settings.json`](.claude/settings.json) |
 | The `make` commands | [`tools/ship.py`](tools/ship.py) |
 | The checks, the same locally and on GitHub | [`tools/check.sh`](tools/check.sh) |
 | Open work, projects, decisions, rulings, writing rules | [`wiki/home.md`](wiki/home.md) |

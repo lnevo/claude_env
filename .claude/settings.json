@@ -13,6 +13,15 @@
       "Bash(git worktree list)",
       "Bash(git check-ignore *)",
       "Bash(gh run watch *)"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/credentials*.json)",
+      "Read(~/.ssh/**)",
+      "Skill(anthropic-skills:deep-research)",
+      "Artifact",
+      "mcp__claude_ai_Claude_Docs"
     ]
   },
   "hooks": {
@@ -39,5 +48,32 @@
         ]
       }
     ]
+  },
+  "skillOverrides": {
+    "anthropic-skills:google-workspace": "off",
+    "anthropic-skills:iphone-widget-builder": "off",
+    "anthropic-skills:android-widget-builder": "off",
+    "anthropic-skills:docx": "user-invocable-only",
+    "anthropic-skills:pptx": "user-invocable-only",
+    "anthropic-skills:pdf": "user-invocable-only",
+    "anthropic-skills:xlsx": "user-invocable-only",
+    "anthropic-skills:docs": "user-invocable-only",
+    "anthropic-skills:built-in-browser": "user-invocable-only",
+    "anthropic-skills:chrome-browser": "user-invocable-only",
+    "anthropic-skills:computer-use": "user-invocable-only",
+    "anthropic-skills:morning": "user-invocable-only",
+    "anthropic-skills:import-memory": "user-invocable-only",
+    "anthropic-skills:skill-creator": "user-invocable-only",
+    "claude-api": "user-invocable-only",
+    "aws-guidance": "user-invocable-only",
+    "keybindings-help": "user-invocable-only",
+    "init": "user-invocable-only",
+    "security-review": "user-invocable-only",
+    "claude-approvals": "user-invocable-only",
+    "plugin-authoring": "user-invocable-only",
+    "run": "user-invocable-only",
+    "loop": "user-invocable-only",
+    "fewer-permission-prompts": "user-invocable-only",
+    "anthropic-skills:deep-research": "user-invocable-only"
   }
 }

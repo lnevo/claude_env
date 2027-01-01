@@ -17,6 +17,7 @@ description: Use once, in a new project made from this template, when the owner 
    - Replace each `<SETUP: ...>` in `AGENTS.md` and `wiki/home.md`. Delete a line that has no answer.
    - Put the owner's "never" answers in `wiki/rulings.md`.
    - Add the project's lint, build and tests to `tools/check.sh`, and what they need to `.github/workflows/check.yml`.
+   - `.claude/settings.json` keeps the Claude Docs connector, artifacts and seldom-used skills out of the context. Take out a line for one this project needs. Deny a connector it does not need with `mcp__<server>` under `permissions.deny`, and set a plugin it does not need to `false` under `enabledPlugins`.
    - Rewrite `README.md` for the project.
    - Delete this skill's folder. Until it is gone, the session-start line says the project is not set up.
 5. **Ship** with `make ready` and `make land`.
