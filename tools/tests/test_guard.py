@@ -43,6 +43,8 @@ class Guard(RepoCase):
             f"git -C {self.repo} commit -m x": "main-checkout",
             f"cd {self.repo} && git add a.txt && git commit -m 'a; b'": "main-checkout",
             f"cd {self.repo}\ngit switch agent/one": "main-checkout",
+            f"(cd {self.base}); git -C {self.repo} commit -m x": "main-checkout",
+            f"(cd {self.repo} && git commit -m x)": "main-checkout",
             f"cd {self.repo}; git checkout -b other": "main-checkout",
             "if true; then GH_DEBUG=1 gh pr merge 4 --admin; fi": "admin-merge",
             "killall python3": "kill-by-name",
@@ -53,6 +55,8 @@ class Guard(RepoCase):
                 self.assertEqual(self.bash(command, work), rule)
         allowed = [
             "git push",
+            f"cd {self.repo} && git push --tags",
+            f"(cd {self.repo} && git pull) && git commit -m x",
             "git push -u origin HEAD",
             "git push origin HEAD:agent/main",
             "git commit -m 'git push origin main'",
@@ -89,5 +93,5 @@ class Guard(RepoCase):
                 self.assertEqual(self.rule("Write", {"file_path": str(path)}, self.repo), rule)
 
     def test_a_new_project_may_make_its_first_commit(self) -> None:
-        self.assertEqual(self.bash("git commit -m start", self.repo), "")
+        self.assertEqual(self.bash("git commit -m start && git push -u origin main", self.repo), "")
         self.assertEqual(self.rule("Edit", {"file_path": str(self.repo / "a.txt")}, self.repo), "")

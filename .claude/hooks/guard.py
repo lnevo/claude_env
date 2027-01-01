@@ -64,11 +64,19 @@ def is_main_checkout(folder: str) -> bool:
     own, shared = git_dirs(folder)
     if not own or own != shared or os.environ.get("CLAUDE_CODE_REMOTE") == "true" or not in_project(folder):
         return False
+    return has_main(folder)
+
+
+def has_main(folder: str) -> bool:
+    """Whether the project is on GitHub yet; until then its first commit and push go straight to main."""
     return bool(git(folder, "rev-parse", "--verify", "--quiet", "origin/main"))
 
 
 def commands(line: str) -> list[list[str]]:
-    """The line's plain commands as word lists. Here-document bodies and comment lines are left out."""
+    """The line's plain commands as word lists, and each parenthesis as a list of its own.
+
+    Here-document bodies and comment lines are left out.
+    """
     line = HEREDOC.sub(r"\3", line.replace("\\\n", " "))
     line = re.sub(r"^\s*#.*$", "", line, flags=re.M)
     lexer = shlex.shlex(line, posix=True, punctuation_chars="();<>|&\n")
@@ -78,6 +86,7 @@ def commands(line: str) -> list[list[str]]:
     found: list[list[str]] = [[]]
     for word in lexer:
         if SEPARATOR.match(word):
+            found += [[mark] for mark in word if mark in "()"]
             found.append([])
         else:
             found[-1].append(word)
@@ -104,14 +113,14 @@ def check_push(args: list[str], folder: str) -> str | None:
             return "push-to-main"
         elif not arg.startswith("-"):
             refs.append(arg)
-    specs = refs[1:] or ["HEAD"]
+    specs = refs[1:] or ([] if "--tags" in args else ["HEAD"])
     if any(spec.startswith("+") for spec in specs):
         return "force-push"
     for spec in specs:
         target = spec.split(":")[-1]
         if target in ("HEAD", "@"):
             target = git(folder, "branch", "--show-current")
-        if target in ("main", "refs/heads/main"):
+        if target in ("main", "refs/heads/main") and has_main(folder):
             return "push-to-main"
     return None
 
@@ -159,7 +168,14 @@ def check_command(words: list[str], folder: str, subagent: bool) -> str | None:
 
 
 def check_bash(line: str, folder: str, subagent: bool) -> str | None:
+    outer = []  # the folder outside each open parenthesis
     for words in commands(line):
+        if words == ["("]:
+            outer.append(folder)
+            continue
+        if words == [")"]:
+            folder = outer.pop() if outer else folder
+            continue
         if words[0] == "cd":
             folder = os.path.join(folder, os.path.expanduser(words[1] if len(words) > 1 else "~"))
             continue

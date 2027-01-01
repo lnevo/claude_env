@@ -12,7 +12,8 @@ description: Use once, in a new project made from this template, when the owner 
    - how it is built, tested and deployed;
    - the first piece of work.
 3. **First commit.** When `origin` has no `main` yet, commit the template as it is on `main` and push it. The guard allows that commit once, while `origin/main` does not exist.
-4. **Fill in.** Run `make wt TOPIC=setup` and work there.
+4. **Fill in.** Run `make wt TOPIC=setup` and work there. In a project that already had code, the session starts in that worktree, with the template's files uncommitted in it: skip step 3.
+   - For a project that already had code, `rsync` left its own files alone. Merge the template's `.gitignore`, `Makefile`, `AGENTS.md` and `.claude/settings.json` into them from `/tmp/claude_env`. Point the ruff check in `tools/check.sh` at the code it should cover, so that old code does not fail it.
    - Replace each `<SETUP: ...>` in `AGENTS.md` and `wiki/home.md`. Delete a line that has no answer.
    - Put the owner's "never" answers in `wiki/rulings.md`.
    - Add the project's lint, build and tests to `tools/check.sh`, and what they need to `.github/workflows/check.yml`.

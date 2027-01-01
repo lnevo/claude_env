@@ -15,7 +15,17 @@ claude
 
 Then type `/setup`. Claude asks what the project is, makes the GitHub repo, fills in the placeholders, protects `main` and removes the setup skill.
 
-For a project that already has code, copy everything except `README.md` into it, merge the `.gitignore` and `Makefile` by hand, and run `/setup` there.
+For a project that already has code on GitHub, put the template in a worktree of that project. `rsync` skips files the project already has, and `/setup` merges those.
+
+```bash
+git clone --depth 1 https://github.com/lnevo/claude_env.git /tmp/claude_env
+cd my-project
+git fetch origin
+git worktree add --no-track -b agent/setup .claude/worktrees/setup origin/main
+rsync -a --ignore-existing --exclude .git /tmp/claude_env/ .claude/worktrees/setup/
+cd .claude/worktrees/setup
+claude
+```
 
 ## How work goes
 

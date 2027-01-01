@@ -146,9 +146,8 @@ def ready(title: str, body_file: str) -> None:
         body += "\n\n" + attribution("pr")
     pr = open_pr(branch)
     if pr:
-        edits = (["--title", title] if title else []) + (["--body", body] if body is not None else [])
-        if edits:
-            run("gh", "pr", "edit", str(pr["number"]), *edits)
+        if body is not None:  # the title names the whole pull request, so a fix's commit title does not replace it
+            run("gh", "pr", "edit", str(pr["number"]), "--body", body)
         print(f"Updated {pr['url']}")
         return
     if not title or body is None:
@@ -192,16 +191,24 @@ def land(number: str) -> None:
 
 
 def tidy(branch: str) -> None:
-    """Removes the merged branch and its worktree, unless either holds something main does not."""
-    run("git", "fetch", "--quiet", "--prune", "origin")
-    if not passes("git", "merge-base", "--is-ancestor", f"refs/heads/{branch}", MAIN):
-        if passes("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
-            print(f"Kept the local branch {branch}: it has commits that are not on main")
-        return
+    """Moves the main checkout up, then removes the merged branch and its worktree unless they hold something more."""
     root = main_checkout()
-    for folder, name in worktrees().items():
-        if name != branch:
-            continue
+    run("git", "fetch", "--quiet", "--prune", "origin")
+    if run("git", "branch", "--show-current", cwd=root) == "main":
+        if not passes("git", "merge", "--ff-only", MAIN, cwd=root):
+            print(f"{root} could not move up to {MAIN}; look at its git status")
+    if passes("git", "merge-base", "--is-ancestor", f"refs/remotes/origin/{branch}", MAIN):
+        run("git", "push", "--quiet", "origin", "--delete", branch)
+    if not passes("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+        return
+    if not passes("git", "merge-base", "--is-ancestor", f"refs/heads/{branch}", MAIN):
+        print(f"Kept the local branch {branch}: it has commits that are not on main")
+        return
+    for folder in [path for path, name in worktrees().items() if name == branch]:
+        private = private_files(folder)
+        if private:
+            print(f"Kept {folder}: it holds private files git does not track: {', '.join(private)}")
+            return
         if Path.cwd() == folder or folder in Path.cwd().parents:
             os.chdir(root)
         try:
@@ -211,12 +218,21 @@ def tidy(branch: str) -> None:
             return
         print(f"Removed {folder}")
     run("git", "branch", "-D", branch, cwd=root)
-    if passes("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", cwd=root):
-        run("git", "push", "--quiet", "origin", "--delete", branch, cwd=root)
-    if run("git", "branch", "--show-current", cwd=root) == "main" and not passes(
-        "git", "merge", "--ff-only", MAIN, cwd=root
-    ):
-        print(f"{root} could not move up to {MAIN}; look at its git status")
+
+
+def private_files(folder: Path) -> list[str]:
+    """Ignored files someone wrote by hand. git worktree remove deletes ignored files without a word."""
+    ignored = run(
+        "git",
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "--no-empty-directory",
+        cwd=folder,
+    )
+    return [name for name in ignored.splitlines() if re.match(r"(.*/)?(private/|\.env|credentials|[^/]+\.pem$)", name)]
 
 
 def watch_main(number: str) -> None:

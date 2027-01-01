@@ -68,6 +68,28 @@ class Ship(RepoCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(sh("git", "show", "origin/agent/one:a.txt", cwd=work), "both")
 
+    def tidy(self) -> str:
+        code = "import ship; ship.tidy('agent/one')"
+        folder = self.repo / "tools"
+        done = subprocess.run([sys.executable, "-c", code], cwd=folder, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_a_landed_worktree_goes_unless_it_holds_private_files(self) -> None:
+        work = self.start("one")
+        (work / "a.txt").write_text("two\n")
+        self.ready(work)
+        sh("git", "push", "-q", "origin", "origin/agent/one:main", cwd=self.repo)
+        (work / "private").mkdir()
+        (work / "private/key.txt").write_text("secret")
+        self.assertIn("private/", self.tidy())
+        self.assertTrue((work / "private/key.txt").exists())
+        self.assertEqual((self.repo / "a.txt").read_text(), "two\n")
+        (work / "private/key.txt").unlink()
+        self.tidy()
+        self.assertFalse(work.exists())
+        self.assertEqual(sh("git", "branch", "-a", "--list", "*agent/one", cwd=self.repo), "")
+
     def test_orient_names_a_file_two_worktrees_change(self) -> None:
         for topic in ("one", "two"):
             (self.start(topic) / "a.txt").write_text(topic)
