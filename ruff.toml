@@ -1,12 +1,7 @@
-# Pyflakes rules only (F codes): undefined and unused names, unused imports. No style rules.
-# tools/audit/check_ruff.py runs it in tools/check.sh; the edit hook runs it on each edited .py file.
-extend-exclude = [
-    "external",
-    "reference",
-    "archive",
-]
-# An excluded file named on the command line (the edit hook names one file) stays excluded.
-force-exclude = true
+line-length = 120
+target-version = "py39"  # the hooks may run under macOS's own python3
 
 [lint]
-select = ["F"]
+select = ["F", "S", "B"]
+# asserts in tests, subprocess by command name
+ignore = ["S101", "S603", "S607"]

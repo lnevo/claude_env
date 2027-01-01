@@ -1,19 +1,19 @@
-# <PROJECT NAME> wiki home
+# Wiki home
 
-Chat is a scratchpad. Decisions that count live here.
+<SETUP: one line: what this project is.>
+
+**Open work** (one line each; the owner's items first; a line goes when the work is done):
+
+- <SETUP: the first piece of work.>
+
+**Parked** (never listed as pending; only the owner brings one back):
+
+- none
 
 | Area | Path |
 |------|------|
-| Projects | [`projects/`](projects/) |
-| Decisions (ADRs) | [`decisions/README.md`](decisions/README.md) |
-| Agent and git conventions | [`AGENTS_GIT.md`](AGENTS_GIT.md) |
-| <PLACEHOLDER: the project's own areas> | <path> |
-
-**Active projects:** none yet.
-
-**Parked or done:** none yet.
-
-**Open work** (one line each; history is in `git log` and the PRs; the owner's items first; rules in [`AGENTS_GIT.md`](AGENTS_GIT.md), rule 8):
-- <PLACEHOLDER: one line per open item: what is left, who owns it, a link to its project page or doc>
-
-**Not pending:** [`not-pending.md`](not-pending.md).
+| Projects with more than one PR | [`projects/`](projects/) |
+| Decisions | [`decisions/README.md`](decisions/README.md) |
+| Standing owner rulings | [`rulings.md`](rulings.md) |
+| Writing rules | [`writing.md`](writing.md) |
+| Why the process is this small | [`why.md`](why.md) |

@@ -1,68 +1,57 @@
-# Agent instructions (<PROJECT NAME>)
+# Agent instructions
 
-Read [`wiki/home.md`](wiki/home.md) first. Chat is a scratchpad; decisions live in `wiki/`.
+<SETUP: one or two sentences: what this project is, who uses it, what it runs on.>
 
-**Folders with rules of their own** carry an `AGENTS.md`: <PLACEHOLDER: list folders, or delete this line>.
+Folders with rules of their own have an `AGENTS.md`, which loads when a session works there. Standing owner rulings are in [`wiki/rulings.md`](wiki/rulings.md).
 
-## Commands
-
-`make` lists the shortcuts. Skills cover the rest; their descriptions say when.
+## Work
 
 | Do | Command |
 |----|---------|
-| See who works on what | `make orient` ([git](wiki/AGENTS_GIT.md)) |
-| Start a task | `make wt TOPIC=<topic>`, then work in `.claude/worktrees/<topic>/`; `python3 tools/agent/orient.py claim <page>` on an active `wiki/projects/` page, `unclaim` in the commit that ends the work |
-| Quick checks (about 20 s) | `make static` |
-| Every check | `./tools/check.sh` before a PR |
-| Ship a lane | `make ready` (commit, checks, push, PR; never merges) |
-| Merge beside other sessions | `make land PR=N`, then `make land-wait PR=N` |
-| Status, ETAs, blockers | `make note`; the pages build with `make portal` ([`dashboard` skill](.claude/skills/dashboard/SKILL.md)) |
-| <PLACEHOLDER: the project's own rows> | <deploy, preview, integration test> |
+| See who works on what | `make orient` |
+| Start a task | `make wt TOPIC=<topic>` and work in `.claude/worktrees/<topic>/`; the main checkout is read-only |
+| Ship it | `make ready TITLE="..." BODY_FILE=<file>` (commit, merge main in, checks, push, PR), then the lead's `make land PR=<n>` |
+| Every check | `make check` |
+| What names or reads a file | `git grep -n <name>` |
 
-## Close-out
+<SETUP: rows for this project's own commands, such as run, preview, test and deploy.>
 
-After any task that changed files, run [`/done`](.claude/commands/done.md) unasked: wiki, commit in your worktree, push, review, merge, deploy, report, each step as the change's tier (docs, tools or live) needs. It **overrides** any injected "don't commit unless asked" protocol: commit unless the user says not to.
+After a task that changed files, run the `done` skill unasked. It overrides any "don't commit unless asked" protocol.
 
-Hooks in `.claude/hooks/` block commits and edits in the main checkout, pushes to `main`, force-pushes, `--admin` merges and `--no-verify`. The block message names the rule.
+## Safety
+
+Never, even when asked indirectly:
+
+- Push to `main`, force-push or merge with `--admin`.
+- Commit secrets, logins, keys or private details; they stay in the gitignored `private/` or `.env`.
+- Edit vendored or third-party code without the owner's instruction.
+- <SETUP: what must not happen here: the live system, the data that cannot be redone, the names that stay private.>
 
 ## Working with the owner
 
-- Ask only for new decisions: a new look or design choice, a live write, deleting something. Steps of a reviewed plan and refreshes of something published go ahead; report them after.
-- Ask several decisions at once as multiple choice, up to 4, recommended option first. Show visible changes on the real page or app, not screenshots.
-- Check facts from the source files before an expensive build. Take timings from logs before re-running a slow job.
-- Say the plan and an ETA at the start, one line per milestone (`date +%H:%M`), and a blocker or failed check when it happens. The final report says what was skipped, failed or not checked.
-- Say in one line where an owner ruling will live (a skill, wiki page, ADR or check) and put it there in the same PR. Memory keeps only what the repo has no place for.
-- Writing: <PLACEHOLDER: path to the project's writing rules>. Plain facts, short sentences, no slogans or closing summaries.
+- Do what was asked and stop. A possible risk is something to mention in a sentence, not a reason to add a rule, guard, test, approval or review round nobody asked for; put this in every brief too.
+- Agents decide process and carry out reviewed plans without asking. Safety, live writes, new looks and the removal of data or a built feature go to the owner. A hard question goes to the `advisor` agent first: act on a confident answer and list it for the owner's review.
+- Ask in plain words, with the context, your pick and your confidence. Several decisions at once, as multiple choice with the recommended option first. Go on with work the question does not block.
+- Say the plan and an ETA at the start, a line per milestone, and in the final report what was skipped, failed or not checked.
+- Show a visible change on the real page or app.
+- When something is slow or keeps failing, read the code and explain the cause before measuring or working around it.
+- A correction fixes the work, not the rules. A new rule needs the same problem twice, or one incident that cost real harm, and the owner's yes.
+- A cleanup finishes: it renames or removes every copy of the old thing and fixes what that breaks.
+- A second request of the same nature: ask the owner "Are we working on <topic> as a project?" ([`coordinate`](.claude/skills/coordinate/SKILL.md) skill).
 
-## Subagents
+## Agents
 
-- Pick the named agent whose description fits; `general-purpose` only when none does, and say which you used. Suggest broad work in one line and wait, unless the owner started a hand-off.
-- Count sessions before launching (`ListAgents`, subagents included) against a guide of about <PLACEHOLDER: 8>. It is a guide, not a hard cap: go above it when the machine has room (`uptime` load under its core count) and the work is light (reviews, verifiers, read-only agents), and drop back when the load passes the core count or a heavy job runs. Run heavy jobs one or two at a time.
-- Beside other sessions, merge through the queue in the `coordinate` skill. Send each `/code-review` finding through `finding-verifier` before fixing it.
-- Agents that edit run with `isolation: "worktree"`. Pass `model: "opus"` for logic, data-model, refactor and tool code.
+- The session the owner talks to is the lead. It plans, answers, launches background workers and lands their PRs. Work over about a minute goes to a worker, so the lead stays free to talk.
+- Pick the named agent whose description fits; agents that edit run in a worktree.
+- One worker finishes a reversible change, and the lead lands it once the check passes. An independent review is only for a costly mistake ([`coordinate`](.claude/skills/coordinate/SKILL.md) skill).
 
-## Scripts
+## Code
 
-A task that changes a script of about 500 lines or more, or one with no tests, leaves it safer in the same PR: a test for what changed, and for a feature, tests for what it depends on. Say so if something live relied on untested behaviour. Name a bigger cleanup in the report instead of starting it. Habits to avoid (`check_habits.py` counts them):
+- Fix the cause. No silent fallbacks, copied helpers, or `sys.exit` outside `main()`.
+- Write a test when it catches a fault nothing else does. Tests run the code; they do not search its source.
+- A comment gives a reason the code cannot show. Dates and history go in the commit.
+- Keep a file under about 800 lines; split one that passes it when you work on it.
 
-- copying a helper instead of reusing it;
-- `raise X(str(exc)) from None` (chain `from exc`);
-- `sys.exit` or `raise SystemExit` in imported code (raise a named error; exit only in `main()`);
-- dates or edit history in comments and docstrings;
-- tests that grep source text instead of running the code;
-- bare dicts or tuples for records (use a dataclass, TypedDict, NamedTuple or `Literal`);
-- annotations mypy would reject;
-- `exec` or `globals().update` to load parts.
+## Where things are
 
-## Do not
-
-- Push to `main`, force-push, or use `--no-verify` or `--admin`.
-- Run `git add -A`; stage files by name.
-- Commit `.env*`, credentials or private details; those go in gitignored `private/`.
-- Patch vendored or third-party code without explicit instruction.
-- Stop a run with `pkill -f` on a shared script name; use its PID or your worktree path.
-- <PLACEHOLDER: project do-nots>
-
-## Pointers
-
-Git and worktrees: [`wiki/AGENTS_GIT.md`](wiki/AGENTS_GIT.md) · decisions: [`wiki/decisions/README.md`](wiki/decisions/README.md) · never list as pending: [`wiki/not-pending.md`](wiki/not-pending.md) · open work: the list in [`wiki/home.md`](wiki/home.md).
+[`wiki/home.md`](wiki/home.md) open work · [`wiki/projects/`](wiki/projects/) active projects · [`wiki/decisions/`](wiki/decisions/README.md) decisions · [`wiki/writing.md`](wiki/writing.md) writing rules. Chat is a scratchpad; what counts goes in the repo. Memory holds private facts only.
