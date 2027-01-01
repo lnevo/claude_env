@@ -155,7 +155,7 @@ def ready(title: str, body_file: str) -> None:
     print("Opened " + run("gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body))
 
 
-def wait_for(what: str, ask) -> object:
+def wait_for(what: str, ask):
     end = time.monotonic() + CHECK_WAIT
     while time.monotonic() < end:
         answer = ask()
@@ -165,14 +165,20 @@ def wait_for(what: str, ask) -> object:
     raise ShipError(f"GitHub showed no {what} after {CHECK_WAIT} s. Is .github/workflows/check.yml on the branch?")
 
 
+def checked_head(number: str, branch: str) -> str:
+    """The pull request's newest commit, once it has a check.
+
+    Just after a push GitHub may still answer with the commit before it, and that one's checks.
+    """
+    pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+    pr = json.loads(run("gh", "pr", "view", number, "--json", "headRefOid,statusCheckRollup"))
+    return pr["headRefOid"] if pr["statusCheckRollup"] and pr["headRefOid"] == pushed else ""
+
+
 def land(number: str) -> None:
-    pr = json.loads(run("gh", "pr", "view", number, "--json", "headRefOid,headRefName,state,title"))
+    pr = json.loads(run("gh", "pr", "view", number, "--json", "headRefName,state,title"))
     if pr["state"] == "OPEN":
-        head = pr["headRefOid"]
-        wait_for(
-            "check",
-            lambda: json.loads(run("gh", "pr", "view", number, "--json", "statusCheckRollup"))["statusCheckRollup"],
-        )
+        head = wait_for("check on the newest commit", lambda: checked_head(number, pr["headRefName"]))
         if not shown("gh", "pr", "checks", number, "--watch", "--fail-fast"):
             raise ShipError(
                 f"The check failed on #{number}; nothing was merged. Fix it in its worktree, then make ready."
