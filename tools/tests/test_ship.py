@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -89,6 +90,21 @@ class Ship(RepoCase):
         self.tidy()
         self.assertFalse(work.exists())
         self.assertEqual(sh("git", "branch", "-a", "--list", "*agent/one", cwd=self.repo), "")
+
+    def test_land_waits_for_a_check_on_the_pushed_commit(self) -> None:
+        work = self.start("one")
+        old = sh("git", "rev-parse", "HEAD", cwd=work)
+        (work / "a.txt").write_text("two\n")
+        self.ready(work)
+        new = sh("git", "rev-parse", "HEAD", cwd=work)
+        view = self.base / "view.json"
+        (self.base / "bin/gh").write_text(f'#!/bin/sh\ncat "{view}"\n')
+        for head, checks, answer in ((old, [{"name": "check"}], ""), (new, [], ""), (new, [{"name": "check"}], new)):
+            view.write_text(json.dumps({"headRefOid": head, "statusCheckRollup": checks}))
+            code = "import ship; print(ship.checked_head('1', 'agent/one'))"
+            argv = [sys.executable, "-c", code]
+            done = subprocess.run(argv, cwd=self.repo / "tools", env=self.env, capture_output=True, text=True)
+            self.assertEqual(done.stdout.strip(), answer, done.stderr)
 
     def test_orient_names_a_file_two_worktrees_change(self) -> None:
         for topic in ("one", "two"):
