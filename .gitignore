@@ -1,4 +1,4 @@
-# Secrets and local env
+# Secrets and private notes
 .env
 .env.*
 !.env.example
@@ -6,24 +6,15 @@
 credentials*.json
 private/
 
-# Claude Code local state
+# Claude Code, per machine
 .claude/worktrees/
 .claude/settings.local.json
 .claude/ready-attribution.json
-.claude/logs/
-.claude/progress/
 
-# OS and editor
+# OS, editor, Python
 .DS_Store
 .idea/
 .vscode/
-*.swp
-
-# Python
 __pycache__/
-*.py[cod]
 .venv/
-venv/
-.mypy_cache/
 .ruff_cache/
-.pytest_cache/

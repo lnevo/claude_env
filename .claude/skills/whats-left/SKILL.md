@@ -1,33 +1,17 @@
 ---
 name: whats-left
-description: Use when asked what is left, pending, next, or for a to-do or loose-ends list, and at the end of a hand-off.
+description: Use when the owner asks what is left, pending or next, or for a to-do or loose-ends list, and at the end of a hand-off.
 ---
 
 # What's left
 
-Build the list from the repo, never from memory. Why: closed or owner-started items kept coming back as to-dos.
+Build the list from the repo, not from memory: the Open work list in `wiki/home.md`, the `Status: active` pages in `wiki/projects/`, and `make orient` for worktrees and open PRs.
 
-## Before you run it
+Answer in these groups, one line per item, each with its source (file or PR number):
 
-Tool memory is not a source. An item with no file or PR behind it is left out.
+- In progress
+- Next
+- Waiting on the owner
+- Later: items that cannot start before a date or an event, which the line names
 
-## Steps
-
-1. Read the Open work list in `wiki/home.md`.
-2. Read the active pages in `wiki/projects/` (files with `Status: active`). If none carries that line, use "Active projects" in `wiki/home.md`.
-3. Run `gh pr list` for open PRs and `git worktree list` for work in progress.
-4. Read `wiki/not-pending.md` and drop every item it excludes. Do not mention what you dropped.
-5. Answer in five groups, one line per item, each with its source (file or PR number):
-   - In progress
-   - Next
-   - Waiting on the owner
-   - Future goals (only items the page allows there)
-   - Scheduled later: items that cannot start before a set date. Give the date and sort by it. Once the date has come (`date +%F`), the item moves to Next.
-
-List each item once. When an item has agent and owner parts, give it one line in the first group that fits and name both parts there.
-
-When the owner gives a new "never list this" rule, add a row to `wiki/not-pending.md` in the same PR.
-
-## Sources
-
-`wiki/home.md` (Open work), `wiki/not-pending.md`.
+List each item once. Leave out an item with no source, and everything under Parked in `wiki/home.md`. When the owner parks an item, move its line there in the same PR; only the owner brings one back.

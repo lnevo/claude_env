@@ -1,26 +1,16 @@
 # <Project name>
 
-Status: active | parked | done (YYYY-MM-DD)
-Claimed: <branch>, <absolute worktree path>, since YYYY-MM-DD HH:MM
-Coordinator: <session or name>
-Dashboard: <path or URL, if any>
+Status: active
+Goal: <the fault someone hit, or the thing someone wants, and what done looks like>
 
-Delete the `Claimed:`, `Coordinator:` and `Dashboard:` lines you do not use. `python3 tools/agent/orient.py claim <page>` writes the claim; `unclaim` removes it in the commit that ends the work.
+## Next
 
-## Owner's choices
+1. <item, and whether an agent or the owner does it>
 
-- <decision, date>
+## Waiting on the owner
 
-## Lanes
+- none
 
-| Lane | Scope | PR | Ships |
-|------|-------|----|-------|
-| <lane> | <files or area> | #N | <what it adds> |
+## Decisions and lessons
 
-## Result
-
-<What came out. Numbers where there are numbers.>
-
-## Left
-
-<What is not done, or "nothing".>
+- <what a new session could not learn from git>
