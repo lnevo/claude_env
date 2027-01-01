@@ -4,18 +4,19 @@ A starting repo for projects built with Claude Code: working instructions, one g
 
 ## Start a project
 
-You need `git`, `make`, Python 3.9 or newer, and the [GitHub CLI](https://cli.github.com) signed in. `ruff` is optional on your machine; GitHub's check installs it.
+You need Claude Code 2.1.277 or newer, which reads `AGENTS.md`, and `git`, `make`, Python 3.9 or newer, and the [GitHub CLI](https://cli.github.com) signed in. `ruff` is optional on your machine; GitHub's check installs it.
 
 ```bash
-git clone --depth 1 https://github.com/lnevo/claude_env.git my-project
+gh repo create my-project --template lnevo/claude_env --private --clone
 cd my-project
-rm -rf .git && git init -b main
 claude
 ```
 
-Then type `/setup`. Claude asks what the project is, makes the GitHub repo, fills in the placeholders, protects `main` and removes the setup skill.
+"Use this template" on GitHub does the same as the first line; clone the repo it makes. Pass `--public` instead for a public project.
 
-For a project that already has code on GitHub, put the template in a worktree of that project. `rsync` skips files the project already has, and `/setup` merges those.
+Then type `/setup`. Claude asks what the project is, fills in the placeholders, protects `main` and removes the setup skill.
+
+For a project that already has code on GitHub, put the template in a worktree of that project. `rsync` skips files the project already has, and `/setup` merges those, a `CLAUDE.md` included.
 
 ```bash
 git clone --depth 1 https://github.com/lnevo/claude_env.git /tmp/claude_env
@@ -49,3 +50,7 @@ claude
 | The lessons behind the design | [`wiki/why.md`](wiki/why.md) |
 
 The November 2026 version, with its merge queue, ratchets, budgets and status portal, is at the tag `v1`.
+
+## License
+
+[MIT](LICENSE).

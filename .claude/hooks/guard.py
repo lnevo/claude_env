@@ -38,6 +38,8 @@ HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2[ \t]
 # git's own options that take a value, before the subcommand
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+# pkill limited to one parent, process group, session or pid file
+PKILL_LIMIT = re.compile(r"-[PgsF]\d*|--(parent|pgroup|session|pidfile)(=.*)?")
 
 
 def git(folder: str, *args: str) -> str:
@@ -162,7 +164,7 @@ def check_command(words: list[str], folder: str, subagent: bool) -> str | None:
         return "main-checkout" if is_main_checkout(folder) else None
     if program == "make" and "land" in args and subagent:
         return "subagent-land"
-    if program == "killall" or (program == "pkill" and any(re.match(r"^-\w*f", arg) for arg in args)):
+    if program == "killall" or (program == "pkill" and not any(PKILL_LIMIT.fullmatch(arg) for arg in args)):
         return "kill-by-name"
     return None
 

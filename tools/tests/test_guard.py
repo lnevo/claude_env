@@ -49,6 +49,8 @@ class Guard(RepoCase):
             "if true; then GH_DEBUG=1 gh pr merge 4 --admin; fi": "admin-merge",
             "killall python3": "kill-by-name",
             "pkill -f server.py": "kill-by-name",
+            "pkill python3": "kill-by-name",
+            "pkill -9 node": "kill-by-name",
         }
         for command, rule in blocked.items():
             with self.subTest(command):
@@ -68,6 +70,7 @@ class Guard(RepoCase):
             f"cd {self.base} && git push origin main",
             "gh pr merge 4 --merge",
             "make land PR=4",
+            "pkill -P 123",
             "echo 'unbalanced",
         ]
         for command in allowed:
